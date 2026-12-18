@@ -45,6 +45,11 @@ jobs:
         working-directory: printjet/ios
         run: ./Tests/run-scan-checks.sh
 
+      # Which pages print, n-up, booklets, photo sizes, copies and two-sided (Imposition.swift).
+      - name: Page layout checks
+        working-directory: printjet/ios
+        run: ./Tests/run-imposition-checks.sh
+
       - name: Build for iPhone
         working-directory: printjet/ios
         run: |

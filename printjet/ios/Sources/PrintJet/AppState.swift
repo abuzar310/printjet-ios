@@ -178,8 +178,9 @@ final class AppState: ObservableObject {
     func open(_ doc: PrintDocument?) {
         if let doc {
             selectedPages = Set(0..<doc.pageCount)
-            // Ticked pages belonged to the last document: a new one starts with all of its own.
-            if options.pageSet == .selected { options.pageSet = .all }
+            // Ticked pages, a range or odd/even were chosen for the last document (and are
+            // remembered with the settings): a new one starts with all of its own pages.
+            if options.pageSet != .all { options.pageSet = .all }
             document = doc
         } else {
             openError = "PrintJet can't open that file. It prints PDFs and pictures."
@@ -409,9 +410,18 @@ final class AppState: ObservableObject {
             return
         }
         let before = document?.pageCount ?? 0
+        let printing = printingPages
         document?.append(more)
-        // Added pages print too, ticked or not.
-        if let doc = document { selectedPages.formUnion(before..<doc.pageCount) }
+        if let doc = document {
+            // Added pages print too. Odd, Even or a range could leave some of them out, so Pages
+            // then turns to Selected: what printed before, and every added page.
+            let added = Set(before..<doc.pageCount)
+            if options.pageSet == .all || options.pageSet == .selected {
+                selectedPages.formUnion(added)
+            } else {
+                tickPages(printing.union(added))
+            }
+        }
         objectWillChange.send()
     }
 

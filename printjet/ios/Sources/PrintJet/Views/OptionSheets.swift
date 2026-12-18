@@ -74,6 +74,7 @@ struct ChoiceList<T: Hashable>: View {
 
 private struct PagesOptions: View {
     @EnvironmentObject private var state: AppState
+    @State private var taps = 0
 
     var body: some View {
         let count = state.document?.pageCount ?? 0
@@ -100,16 +101,20 @@ private struct PagesOptions: View {
         }
         if state.options.pageSet == .selected, let doc = state.document {
             Section {
-                // The same ticks as the strip on the print screen.
-                PageGrid(doc: doc, minimum: 78)
-                    .padding(.vertical, 6)
+                // The same pages and ticks as the strip on the print screen, in a row that scrolls
+                // sideways, so a long PDF draws only the pages in view.
+                PageRow(doc: doc, inset: 16)
+                    .listRowInsets(EdgeInsets())
             } header: {
                 HStack {
                     Text("Tap pages to include them")
                     Spacer()
-                    Button("All") { state.tickPages(Set(0..<count)) }.font(.footnote)
-                    Button("None") { state.tickPages([]) }.font(.footnote).padding(.leading, 8)
+                    Button("All") { state.tickPages(Set(0..<count)); taps += 1 }.font(.footnote)
+                    Button("None") { state.tickPages([]); taps += 1 }.font(.footnote).padding(.leading, 8)
                 }
+                .sensoryFeedback(.selection, trigger: taps)
+            } footer: {
+                Text(PagePickerText.willPrint(state.printingPages.count, of: count, photos: doc.isPhotos))
             }
         }
         Section {

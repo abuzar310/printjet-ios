@@ -109,6 +109,32 @@ do {
     expect(booklet.isManual && booklet.sheets == 2, "booklet on one side only turns into two-sided by hand")
     let bookletDuplex = Imposition.plan(faces: [], options: opts { $0.layout = .booklet; $0.sides = .printer }, printerDuplex: true)
     expect(bookletDuplex.printerDuplex == .short, "booklets bind on the short edge")
+
+    // Nothing on any back (one page ticked on a two-sided job): one side, no turning over for a blank side 2.
+    let one = Imposition.faces(pages: [3], size: portrait, options: opts { _ in }, photos: false)
+    let oneManual = Imposition.plan(faces: one, options: opts { $0.sides = .manual }, printerDuplex: false)
+    expect(oneManual.passes.count == 1 && oneManual.sides == .one && oneManual.sheets == 1 && oneManual.passes[0].map(items) == [[3]],
+           "one page two-sided by hand: one side, no turn-over")
+    let oneDuplex = Imposition.plan(faces: one, options: opts { $0.sides = .printer }, printerDuplex: true)
+    expect(oneDuplex.printerDuplex == nil && oneDuplex.sides == .one && oneDuplex.passes[0].map(items) == [[3]], "one page on a duplex printer: one side")
+    let oneCopies = Imposition.plan(faces: one, options: opts { $0.sides = .manual; $0.copies = 3; $0.collate = false }, printerDuplex: false)
+    expect(oneCopies.sides == .one && oneCopies.sheets == 3 && oneCopies.passes[0].map(items) == [[3], [3], [3]], "3 copies of one page: 3 sheets, one side")
+    let twoUp = Imposition.plan(faces: Imposition.faces(pages: [0, 1], size: portrait, options: opts { $0.layout = .nUp(2) }, photos: false),
+                                options: opts { $0.layout = .nUp(2); $0.sides = .manual }, printerDuplex: false)
+    expect(twoUp.sides == .one && twoUp.sheets == 1 && twoUp.passes[0].map(items) == [[0, 1]], "two pages on one 2-up side: one side")
+    let two = Imposition.plan(faces: Imposition.faces(pages: [0, 1], size: portrait, options: opts { _ in }, photos: false),
+                              options: opts { $0.sides = .manual }, printerDuplex: false)
+    expect(two.isManual && two.sheets == 1 && two.passes[0].map(items) == [[0]] && two.passes[1].map(items) == [[1]],
+           "two pages two-sided by hand still turn over")
+    let onePageBooklet = Imposition.faces(pages: [0], size: portrait, options: opts { $0.layout = .booklet }, photos: false)
+    expect(onePageBooklet.map(items) == [[0]] && onePageBooklet[0].placements[0].cell == onePageBooklet[0].cells[1],
+           "one-page booklet: one side, the page on the cover half")
+    let bookletOne = Imposition.plan(faces: onePageBooklet, options: opts { $0.layout = .booklet }, printerDuplex: false)
+    expect(bookletOne.sides == .one && bookletOne.sheets == 1 && bookletOne.passes.count == 1, "one-page booklet: no turn-over")
+    let twoPageBooklet = Imposition.faces(pages: [0, 1], size: portrait, options: opts { $0.layout = .booklet }, photos: false)
+    expect(twoPageBooklet.map(items) == [[0], [1]], "two-page booklet keeps its back")
+    let twoPageBookletPlan = Imposition.plan(faces: twoPageBooklet, options: opts { $0.layout = .booklet }, printerDuplex: false)
+    expect(twoPageBookletPlan.isManual && twoPageBookletPlan.sheets == 1, "two-page booklet: turned over by hand")
 }
 
 // Passport photos: SnapForge's numbers (public/js/01-block.js, passport-enhancer.js).

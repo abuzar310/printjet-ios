@@ -171,6 +171,9 @@ enum Imposition {
                 out.append(front)
                 out.append(back)
             }
+            // One page: the back of the only sheet has nothing on it, so there is no back to show
+            // or print (it only happens then; [plan] then prints the sheet on one side).
+            if out.last?.placements.isEmpty == true { out.removeLast() }
             return out
         }
     }
@@ -241,12 +244,18 @@ enum Imposition {
     /**
      Adds copies and collation, and splits two-sided jobs. Booklets are always two-sided, by the
      printer when it can, otherwise by hand. Two-sided jobs pad each copy to whole sheets so a new
-     copy never starts on the back of the previous one.
+     copy never starts on the back of the previous one. A two-sided job with nothing on any back
+     (a single page, or a one-page booklet) prints on one side: no blank side 2, and nothing to
+     turn over by hand.
      */
     static func plan(faces: [Face], options: PrintOptions, printerDuplex: Bool) -> JobPlan {
         var faces = faces
-        let twoSided = options.isTwoSided
+        var twoSided = options.isTwoSided
         if twoSided && faces.count % 2 == 1 { faces.append(.blank) }
+        if twoSided, !faces.isEmpty, stride(from: 1, to: faces.count, by: 2).allSatisfy({ faces[$0].placements.isEmpty }) {
+            faces = stride(from: 0, to: faces.count, by: 2).map { faces[$0] }
+            twoSided = false
+        }
 
         let unit = twoSided ? 2 : 1
         let copies = max(1, options.copies)
@@ -259,7 +268,7 @@ enum Imposition {
             for _ in 0..<copies { ordered += faces }
         }
 
-        var sides = options.layout == .booklet && options.sides == .one ? Sides.manual : options.sides
+        var sides = !twoSided ? Sides.one : options.layout == .booklet && options.sides == .one ? Sides.manual : options.sides
         if sides == .printer && !printerDuplex { sides = .manual }
         let edge: FlipEdge = options.layout == .booklet ? .short : options.flip
         let sheets = twoSided ? ordered.count / 2 : ordered.count

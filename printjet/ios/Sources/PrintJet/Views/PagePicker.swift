@@ -96,20 +96,7 @@ struct PageStrip: View {
             .accessibilityLabel(PagePickerText.willPrint(printing.count, of: total, photos: photos))
             .accessibilityHint("Shows all \(photos ? "photos" : "pages") large")
 
-            ScrollView(.horizontal) {
-                LazyHStack(alignment: .top, spacing: 10) {
-                    ForEach(0..<total, id: \.self) { i in
-                        PageTile(doc: doc, index: i, on: printing.contains(i), photos: photos, style: .strip) {
-                            state.togglePage(i)
-                            taps += 1
-                        }
-                    }
-                }
-                .padding(.horizontal, 14)
-                .padding(.top, 8)
-                .padding(.bottom, 6)
-            }
-            .scrollIndicators(.hidden)
+            PageRow(doc: doc)
 
             // Side by side, or one under the other at the largest text sizes.
             ViewThatFits(in: .horizontal) {
@@ -132,6 +119,37 @@ struct PageStrip: View {
             .disabled(printing.count == total)
         Button("None") { state.tickPages([]); taps += 1 }
             .disabled(printing.isEmpty)
+    }
+}
+
+/// Every page in a row that scrolls sideways, each with its tick: in the strip, and under
+/// Pages: Selected. The row is its own scroll view, so only the pages in view are made and drawn,
+/// also inside a list (a grid in a list row would make and draw every page of a long PDF at once).
+struct PageRow: View {
+    @EnvironmentObject private var state: AppState
+    var doc: PrintDocument
+    /// Space before the first page and after the last.
+    var inset: CGFloat = 14
+    @State private var taps = 0
+
+    var body: some View {
+        let printing = state.printingPages
+        let photos = doc.isPhotos
+        ScrollView(.horizontal) {
+            LazyHStack(alignment: .top, spacing: 10) {
+                ForEach(0..<doc.pageCount, id: \.self) { i in
+                    PageTile(doc: doc, index: i, on: printing.contains(i), photos: photos, style: .strip) {
+                        state.togglePage(i)
+                        taps += 1
+                    }
+                }
+            }
+            .padding(.horizontal, inset)
+            .padding(.top, 8)
+            .padding(.bottom, 6)
+        }
+        .scrollIndicators(.hidden)
+        .sensoryFeedback(.selection, trigger: taps)
     }
 }
 
@@ -196,7 +214,7 @@ struct AllPagesSheet: View {
     }
 }
 
-/// Every page as a tile with its tick, in a grid. Also under Pages: Selected.
+/// Every page as a tile with its tick, in a grid. Lazy only inside a ScrollView, as in See all.
 struct PageGrid: View {
     @EnvironmentObject private var state: AppState
     var doc: PrintDocument
@@ -248,7 +266,10 @@ struct PageTile: View {
         }
         .buttonStyle(.plain)
         .animation(.snappy(duration: 0.2), value: on)
-        .accessibilityLabel("\(photos ? "Photo" : "Page") \(index + 1), \(on ? "will print" : "skipped")")
+        // "Page 3, will print, toggle". The state is the value, not part of the label: VoiceOver
+        // (iOS 18 and later) reads a toggle that has no value as "off", ticked or not.
+        .accessibilityLabel("\(photos ? "Photo" : "Page") \(index + 1)")
+        .accessibilityValue(on ? "Will print" : "Skipped")
         .accessibilityAddTraits(.isToggle)
     }
 
@@ -335,7 +356,9 @@ private struct PageImage: View {
         ZStack {
             Color.white
             if let shown = mine ?? doc.cachedThumbnail(index, height: h) {
-                Image(uiImage: shown).resizable().interpolation(.medium)
+                // Fitted, not stretched: a tile keeps sensible proportions (PageTile.ratio), so a
+                // panorama or a long receipt sits inside it with white around it.
+                Image(uiImage: shown).resizable().interpolation(.medium).scaledToFit()
             }
         }
         .task(id: Key(doc: id, version: doc.version, index: index)) {

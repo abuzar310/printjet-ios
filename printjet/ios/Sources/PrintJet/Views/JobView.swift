@@ -16,7 +16,11 @@ struct JobView: View {
         switch state.job {
         case .turnOver?: return true
         case .sending(_, let of)?: return of == 2
-        default: return state.options.sides == .manual || (state.options.layout == .booklet && state.selected?.duplex != true)
+        default:
+            // Before sending and once done: as the job is planned, so one page ticked on a
+            // two-sided job (printed on one side, Imposition.plan) shows no turning over.
+            guard let doc = state.document else { return false }
+            return doc.plan(options: state.options, selected: state.selectedPages, printerDuplex: state.selected?.duplex == true).isManual
         }
     }
 
