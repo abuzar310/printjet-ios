@@ -76,34 +76,36 @@ struct PrinterStatusBlock: View {
     }
 }
 
-/// One thin bar per ink, filled to its level.
+/// One thin bar per ink, filled to its level in the ink's own colour, black with a hairline so
+/// it shows on a dark widget (InkLevelBar, Views/InkViews.swift, as in the app). An ink the
+/// printer can't measure gets its dot on a dashed track (InkUnknownBar) instead.
 struct InkBars: View {
     var inks: [PrinterSnapshot.Ink]
-    @Environment(\.colorScheme) private var scheme
-
-    /// Black ink drawn black vanishes on a dark widget: there it is drawn light.
-    private func fill(_ ink: PrinterSnapshot.Ink) -> Color {
-        let dark = (ink.color ?? "").uppercased().hasPrefix("#000") || ink.color == nil && ink.name.lowercased().contains("black")
-        return dark && scheme == .dark ? Color(white: 0.88) : WidgetLook.ink(ink.color)
-    }
 
     var body: some View {
         HStack(spacing: 4) {
-            ForEach(Array(inks.prefix(6).enumerated()), id: \.offset) { _, ink in
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.primary.opacity(0.1))
-                        Capsule()
-                            .fill(fill(ink))
-                            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.15), lineWidth: 0.5))
-                            .frame(width: max(4, geo.size.width * CGFloat(min(max(ink.level, 0), 100)) / 100))
-                    }
-                }
-                .frame(height: 5)
-                .accessibilityElement()
-                .accessibilityLabel("\(ink.name) \(ink.level) percent")
+            ForEach(Array(inks.prefix(6).enumerated()), id: \.offset) { _, ink in InkSlot(ink: ink) }
+        }
+    }
+}
+
+private struct InkSlot: View {
+    var ink: PrinterSnapshot.Ink
+
+    var body: some View {
+        // A three-colour cartridge's "#00FFFF#FF00FF#FFFF00" is three colours, as in the app.
+        let colors = InkSupply.colors(ink.color, name: ink.name)
+        let level = InkSupply.Level(raw: ink.level)
+        let kind: InkSupply.Kind = ink.toner == true ? .toner : .ink
+        Group {
+            if let percent = level.percent {
+                InkLevelBar(level: percent, colors: colors, height: 5)
+            } else {
+                InkUnknownBar(colors: colors, height: 5)
             }
         }
+        .accessibilityElement()
+        .accessibilityLabel("\(InkSupply.spokenName(ink.name, kind: kind)), \(level.spoken(kind))")
     }
 }
 

@@ -25,11 +25,13 @@ struct PrinterSnapshot: Codable, Hashable {
 
     struct Ink: Codable, Hashable {
         var name: String
-        /// 0…100.
+        /// 0…100, or RFC 3805's -3 (some left) or -1/-2 (unknown), drawn without an amount.
         var level: Int
         /// "#RRGGBB" from marker-colors, if the printer gave one.
         var color: String?
         var isLow: Bool
+        /// True for a laser's toner, so VoiceOver says "toner"; nil (ink) in older snapshots.
+        var toner: Bool? = nil
     }
 
     struct Job: Codable, Hashable {
@@ -51,7 +53,7 @@ struct PrinterSnapshot: Codable, Hashable {
     var updated: Date
 
     /// The ink that is lowest, for the Lock Screen gauge.
-    var lowestInk: Ink? { inks.min { $0.level < $1.level } }
+    var lowestInk: Ink? { inks.filter { $0.level >= 0 }.min { $0.level < $1.level } }
 
     // MARK: - Words
 
@@ -121,6 +123,8 @@ extension PrinterSnapshot {
         s.status = .stopped
         s.message = "Out of paper"
         s.job = Job(name: "3 photos", active: true, ok: true, finished: nil)
+        // An ink the printer can't measure (-3, "some left"), as some report it.
+        if let last = s.inks.indices.last { s.inks[last].level = -3; s.inks[last].isLow = false }
         return s
     }()
 

@@ -175,12 +175,14 @@ struct CheckPrinterIntent: AppIntent {
         case .idle, .answering: parts.append(status.problems.isEmpty ? "\(name) is ready." : "\(name) needs attention.")
         }
         if !status.problems.isEmpty { parts.append(status.problems.joined(separator: ". ") + ".") }
-        let known = status.inks.filter { $0.level != nil }
-        if !known.isEmpty {
-            parts.append("Ink: " + known.map { "\($0.label.lowercased()) \($0.level!)%" }.joined(separator: ", ") + ".")
+        // Every ink, an unmeasured one too: "tri-colour some ink left". A laser's are toner.
+        if !status.inks.isEmpty {
+            let word = status.inks.allSatisfy { $0.kind == .toner } ? "Toner" : "Ink"
+            parts.append("\(word): " + status.inks.map { "\($0.label.lowercased()) \($0.supplyLevel.text($0.kind).lowercased())" }.joined(separator: ", ") + ".")
         } else if status.state == .answering {
             parts.append("It didn't report its ink levels.")
         }
+        if let note = status.inkNote { parts.append(note) }
         return parts.joined(separator: " ")
     }
 }

@@ -312,9 +312,16 @@ final class ShareJob: NSObject, ObservableObject {
         let target = UIPrinter(url: saved.url)
         target.contactPrinter { [weak self] ok in
             DispatchQueue.main.async {
+                // Holds the printer object until AirPrint answers, as PrinterAddresses.contact does.
+                withExtendedLifetime(target) {}
                 guard let self, self.printer == saved else { return }
                 self.readiness = ok ? .ready : .unreachable
             }
+        }
+        // No answer at all: say so rather than "Checking…" for good. A late answer still counts.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
+            guard let self, self.printer == saved, self.readiness == .checking else { return }
+            self.readiness = .unreachable
         }
     }
 

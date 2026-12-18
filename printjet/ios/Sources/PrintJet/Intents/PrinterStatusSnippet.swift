@@ -36,7 +36,10 @@ struct PrinterStatusSnippet: View {
             }
             if let inks = status?.inks, !inks.isEmpty {
                 VStack(spacing: 8) {
-                    ForEach(inks) { InkRow(ink: $0) }
+                    ForEach(Array(inks.enumerated()), id: \.offset) { InkRow(ink: $0.element) }
+                }
+                if let note = status?.inkNote {
+                    Text(note).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             } else if status?.state == .answering {
                 Text("This printer didn't report its ink levels.").font(.footnote).foregroundStyle(.secondary)
@@ -46,49 +49,30 @@ struct PrinterStatusSnippet: View {
     }
 }
 
-/// One supply: its name, a level bar in its own colour, and the percentage.
+/// One supply: its name, a level bar in its own colour, and the percentage. Drawn like the
+/// details screen's (Views/InkViews.swift): the printer's colour, a hairline on black or yellow.
 private struct InkRow: View {
     var ink: InkLevel
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
+        let level = ink.supplyLevel
         HStack(spacing: 10) {
             Text(ink.label).font(.footnote).frame(width: 64, alignment: .leading).lineLimit(1)
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.secondary.opacity(0.18))
-                    if let level = ink.level {
-                        HStack(spacing: 0) {
-                            ForEach(Array(fills.enumerated()), id: \.offset) { _, color in color }
-                        }
-                        .frame(width: max(geo.size.width * CGFloat(level) / 100, level > 0 ? 6 : 0))
-                        .clipShape(Capsule())
-                    }
-                }
+            if let percent = level.percent {
+                InkLevelBar(level: percent, colors: ink.displayColors)
+            } else {
+                // -1, -2, -3: no amount to draw.
+                Text(level.text(ink.kind)).font(.footnote).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(height: 8)
-            Text(ink.level.map { "\($0)%" } ?? "–")
+            Text(level.percent.map { "\($0)%" } ?? "")
                 .font(.footnote.monospacedDigit())
                 .foregroundStyle(ink.isLow ? Color.orange : Color.secondary)
                 .frame(width: 40, alignment: .trailing)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(ink.label) ink")
-        .accessibilityValue(ink.level.map { "\($0) percent\(ink.isLow ? ", low" : "")" } ?? "Unknown")
-    }
-
-    /// The supply's colours; black shows as the text colour, so it stays visible in dark mode.
-    private var fills: [Color] {
-        let colors = ink.colors.compactMap { Self.color(hex: $0) }
-        if colors.isEmpty { return [.primary] }
-        return colors
-    }
-
-    private static func color(hex: String) -> Color? {
-        guard hex.count == 7, let v = Int(hex.dropFirst(), radix: 16) else { return nil }
-        let r = Double(v >> 16 & 0xFF) / 255, g = Double(v >> 8 & 0xFF) / 255, b = Double(v & 0xFF) / 255
-        if r + g + b < 0.3 { return .primary }
-        return Color(red: r, green: g, blue: b)
+        .accessibilityLabel(InkSupply.spokenName(ink.name, kind: ink.kind))
+        .accessibilityValue(level.spoken(ink.kind) + (ink.isLow ? ", low" : ""))
     }
 }
 
@@ -107,7 +91,7 @@ struct IntentSnippetGallery: View {
                 ]))
                 sample(name: "HP DeskJet 2700 series", status: PrinterStatus(state: .stopped, reasons: ["media-empty-error"], inks: [
                     InkLevel(name: "Black Cartridge", level: 30, colors: ["#000000"]),
-                    InkLevel(name: "Tri-color Cartridge", level: 64, colors: ["#00FFFF", "#FF00FF", "#FFFF00"]),
+                    InkLevel(name: "Tri-color Cartridge", level: nil, colors: ["#00FFFF", "#FF00FF", "#FFFF00"], someLeft: true),
                 ]))
                 sample(name: "Brother HL-L2350DW", status: PrinterStatus(state: .unreachable))
             }

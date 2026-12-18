@@ -21,6 +21,10 @@ struct InkLevel: Hashable, Identifiable {
     var colors: [String]
     /// The printer's own "low" mark, when it sends marker-low-levels.
     var lowMark: Int?
+    /// -3: the printer knows some is left, but not how much.
+    var someLeft = false
+    /// Ink or toner, from marker-types: what Siri calls it.
+    var kind = InkSupply.Kind.ink
 
     var id: String { name + colors.joined() }
 
@@ -29,14 +33,16 @@ struct InkLevel: Hashable, Identifiable {
         return level <= (lowMark ?? 10)
     }
 
-    /// "Black", "Cyan", "Tri-color": the printer's name made readable.
-    var label: String {
-        let lower = name.lowercased()
-        for known in ["black", "cyan", "magenta", "yellow"] where lower.contains(known) {
-            return known.capitalized
-        }
-        if lower.contains("tri") || lower.contains("color") || lower.contains("colour") || colors.count > 1 { return "Colour" }
-        return name.isEmpty ? "Ink" : name
+    /// "Black", "Cyan", "Tri-colour": the printer's name made readable (InkSupply, shared with
+    /// the details screen and the widget).
+    var label: String { InkSupply.friendlyName(name) }
+
+    var supplyLevel: InkSupply.Level { InkSupply.Level(percent: level, someLeft: someLeft) }
+
+    /// marker-colors, or a colour from the name when the printer sent none.
+    var displayColors: [String] {
+        if !colors.isEmpty { return colors }
+        return InkSupply.fallbackColor(name: name).map { [$0] } ?? []
     }
 }
 
@@ -52,6 +58,8 @@ struct PrinterStatus: Hashable {
     /// printer-state-reasons, without "none".
     var reasons: [String] = []
     var inks: [InkLevel] = []
+    /// For an ink-tank printer whose tanks all read full: they usually can't be measured.
+    var inkNote: String?
 
     var isReachable: Bool { state != .unreachable }
 
@@ -93,18 +101,20 @@ enum PrinterStatusProbe {
     /// Asks [printer] for its state and ink levels: IPP first, then AirPrint's check. Gives up
     /// within about 20 seconds, inside the time iOS allows an intent.
     static func check(_ printer: Printer) async -> PrinterStatus {
-        let endpoints = Array(IppEndpoint.candidates(printer.allURLs).prefix(3))
+        // The address that answered last time first (PrinterAddresses.swift).
+        let urls = PrinterAddresses.order(printer.allURLs, first: PrinterAddresses.remembered(printer.id))
+        let endpoints = Array(IppEndpoint.candidates(urls).prefix(3))
         if !endpoints.isEmpty, let found = await IppClient.find(endpoints, timeout: 4).0 {
-            return status(from: found.info)
+            return status(from: found.info, printer: printer)
         }
-        for url in printer.allURLs.prefix(2) {
+        for url in urls.prefix(2) {
             if await contact(url, timeout: 5) { return PrinterStatus(state: .answering) }
         }
         return PrinterStatus(state: .unreachable)
     }
 
     /// The intent's summary of what Get-Printer-Attributes said.
-    static func status(from info: IppPrinterInfo) -> PrinterStatus {
+    static func status(from info: IppPrinterInfo, printer: Printer? = nil) -> PrinterStatus {
         let state: PrinterStatus.State
         switch info.state {
         case 4?: state = .printing
@@ -112,11 +122,12 @@ enum PrinterStatusProbe {
         default: state = .idle
         }
         // Waste-ink boxes and other supplies that aren't ink or toner are left out.
-        let inks = info.markers.filter { m in
-            guard let type = m.type else { return true }
-            return (type.contains("ink") || type.contains("toner")) && !type.hasPrefix("waste")
-        }.map { InkLevel(name: $0.name, level: $0.level, colors: $0.colors, lowMark: $0.lowLevel.flatMap { $0 > 0 ? $0 : nil }) }
-        return PrinterStatus(state: state, reasons: info.reasons, inks: inks)
+        let inks = info.markers.filter { InkSupply.isInk(type: $0.type) }
+            .map { InkLevel(name: $0.name, level: $0.level, colors: $0.colors, lowMark: $0.lowLevel.flatMap { $0 > 0 ? $0 : nil },
+                            someLeft: $0.someLeft, kind: InkSupply.Kind(type: $0.type)) }
+        let note = InkSupply.inkTankNote(printer: [printer?.name, printer?.model, info.model, info.name],
+                                         supplies: info.markers.map { (InkSupply.Level(percent: $0.level, someLeft: $0.someLeft), $0.type) })
+        return PrinterStatus(state: state, reasons: info.reasons, inks: inks, inkNote: note)
     }
 
     /// AirPrint's own "is it there" check, cut off after [timeout] seconds.
@@ -129,8 +140,10 @@ enum PrinterStatusProbe {
                 finished = true
                 done.resume(returning: ok)
             }
-            UIPrinter(url: url).contactPrinter { ok in
-                DispatchQueue.main.async { finish(ok) }
+            let printer = UIPrinter(url: url)
+            printer.contactPrinter { ok in
+                // Holds the printer object until AirPrint answers.
+                DispatchQueue.main.async { withExtendedLifetime(printer) { finish(ok) } }
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { finish(false) }
         }

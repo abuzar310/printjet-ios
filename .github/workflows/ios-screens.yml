@@ -68,8 +68,6 @@ jobs:
             xcrun simctl launch "$DEVICE" app.printjet.ios -PJScreen "$1"
             # The passport screens load a photo and scroll first; give them longer. The Live
             # Activity screens measure and scale their drawing once laid out.
-            case "$1" in passport-*) sleep 12 ;; web-preview) sleep 25 ;; live-activity*) sleep 8 ;; *) sleep 6 ;; esac
-            case "$1" in passport-*) sleep 12 ;; live-activity*|docscan*) sleep 8 ;; *) sleep 6 ;; esac
             case "$1" in passport-*) sleep 12 ;; web-preview) sleep 25 ;; live-activity*|docscan*) sleep 8 ;; *) sleep 6 ;; esac
             xcrun simctl io "$DEVICE" screenshot "shots/$2.png"
           }
@@ -86,6 +84,8 @@ jobs:
           shoot docscan "$(printf %02d $n)-docscan-dark"; n=$((n+1))
           shoot live-activity "$(printf %02d $n)-live-activity-dark"; n=$((n+1))
           shoot widgets "$(printf %02d $n)-widgets-dark"
+          n=$((n+1)); shoot printer-ink "$(printf %02d $n)-printer-ink-dark"
+          n=$((n+1)); shoot intent-check-printer "$(printf %02d $n)-intent-check-printer-dark"
           ls -la shots
 
       - uses: actions/upload-artifact@v4
