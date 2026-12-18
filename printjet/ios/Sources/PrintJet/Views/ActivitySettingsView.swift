@@ -56,6 +56,8 @@ struct ActivityView: View {
 
 struct SettingsView: View {
     @EnvironmentObject private var state: AppState
+    /// Settings → Appearance's accent, only to remake the paper menu when it changes (below).
+    @AppStorage(ThemeStore.accentKey, store: ThemeStore.defaults) private var accent: AccentChoice = .blue
 
     private var version: String {
         let info = Bundle.main.infoDictionary
@@ -72,6 +74,8 @@ struct SettingsView: View {
                             ForEach(Paper.allCases) { Text($0.label).tag($0) }
                         }
                         .labelsHidden()
+                        // A menu keeps the tint it was made with: a new one takes a new accent.
+                        .id(accent)
                     }
                     Button {
                         if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
