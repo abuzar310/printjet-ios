@@ -10,7 +10,7 @@ import WidgetKit
  onOpenURL); Control Center buttons run WidgetOpenIntent, which iOS runs in the app's process after
  bringing it forward. Both end in open(_:), which uses the App Intents' routing (AppState.route,
  Intents/IntentRouting.swift): Home comes forward and opens the photo picker, the file picker or
- the scanner.
+ the printer's scanner.
 
  The Control Center buttons can't run PrintPhotosIntent and the like directly: a control's intent
  must be compiled into the widget extension, and those use AppState, which only the app has.
@@ -72,7 +72,8 @@ extension WidgetDestination {
         case .home: break
         case .photos: state.route = .photos
         case .documents: state.route = .documents
-        case .scan: state.route = .scanDocument
+        // The printer's own scanner (eSCL), like Home's Scan tile.
+        case .scan: state.route = .printerScan
         case .testPage:
             if state.document == nil { state.openTestPage() }
         }

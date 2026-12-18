@@ -10,6 +10,8 @@ enum AppRoute: Hashable {
     case scanDocument
     /// The file picker (the Home Screen widget's Docs button).
     case documents
+    /// The printer's scanner, eSCL (the widget's and Control Center's Scan buttons).
+    case printerScan
 }
 
 extension View {
@@ -18,8 +20,10 @@ extension View {
 
     /// On HomeView: opens the screen a route asks for.
     func intentRoutes(photos: Binding<Bool>, passport: Binding<Bool>, scan: Binding<Bool>,
-                      documents: Binding<Bool> = .constant(false)) -> some View {
-        modifier(IntentRoutes(photos: photos, passport: passport, scan: scan, documents: documents))
+                      documents: Binding<Bool> = .constant(false),
+                      printerScan: Binding<Bool> = .constant(false)) -> some View {
+        modifier(IntentRoutes(photos: photos, passport: passport, scan: scan, documents: documents,
+                              printerScan: printerScan))
     }
 }
 
@@ -56,6 +60,8 @@ private struct IntentRoutes: ViewModifier {
     @Binding var scan: Bool
     /// The file picker.
     @Binding var documents: Bool
+    /// Pushes the printer's scanner (Scan/ScanView.swift).
+    @Binding var printerScan: Bool
 
     func body(content: Content) -> some View {
         content
@@ -84,6 +90,9 @@ private struct IntentRoutes: ViewModifier {
             case .documents:
                 passport = false
                 documents = true
+            case .printerScan:
+                passport = false
+                printerScan = true
             }
         }
     }
