@@ -192,6 +192,9 @@ struct PrinterRectangularView: View {
             lines(detailOwnLine: false)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        // VoiceOver hears the same phrases whichever layout fits, not the "·" of the joined line.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([snapshot.printer, snapshot.statusLabel, snapshot.detail].compactMap { $0 }.joined(separator: ", "))
     }
 
     private func lines(detailOwnLine: Bool) -> some View {
