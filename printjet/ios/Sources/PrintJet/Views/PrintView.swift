@@ -30,7 +30,7 @@ struct PrintView: View {
                         }
                         ToolbarItem(placement: .primaryAction) {
                             Menu {
-                                PhotosPicker(selection: $addingPhotos, maxSelectionCount: 20, matching: .images) {
+                                PhotosPicker(selection: $addingPhotos, maxSelectionCount: 20, matching: .images, preferredItemEncoding: .current) {
                                     Label("Add photos", systemImage: "photo.on.rectangle")
                                 }
                                 Button { importing = true } label: { Label("Add a file", systemImage: "doc") }
@@ -67,14 +67,9 @@ struct PrintView: View {
         .onChange(of: addingPhotos) { _, items in
             guard !items.isEmpty else { return }
             Task {
-                var images: [UIImage] = []
-                for item in items {
-                    if let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) {
-                        images.append(image)
-                    }
-                }
+                let photos = await PhotoImport.sources(items)
                 addingPhotos = []
-                state.append(PrintDocument.images(images))
+                state.append(PrintDocument.photos(photos))
             }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf, .image]) { result in
@@ -295,7 +290,7 @@ private struct FacePreview: View {
         .aspectRatio(paper.width / paper.height, contentMode: .fit)
         .shadow(color: .black.opacity(0.15), radius: 6, y: 2)
         .task(id: Key(face: face, options: options, pages: doc.pageCount)) {
-            image = doc.preview(face: face, options: options, width: 360)
+            if let drawn = await doc.preview(face: face, options: options, width: 360) { image = drawn }
         }
     }
 }

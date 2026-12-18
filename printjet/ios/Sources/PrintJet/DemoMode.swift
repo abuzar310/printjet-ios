@@ -85,7 +85,7 @@ enum DemoMode {
         case "scan", "copy":
             // Three pages from the sample document, the second turned.
             let doc = document()
-            ScanModel.shared.installDemo(pages: (0..<min(3, doc.pageCount)).map { doc.thumbnail($0, height: 900) })
+            ScanModel.shared.installDemo(pages: (0..<min(3, doc.pageCount)).map { doc.renderer.thumbnail($0, height: 900) })
         case "web", "web-preview", "text", "text-preview":
             WebText.demo(screen, state: state)
         case "home-side2":

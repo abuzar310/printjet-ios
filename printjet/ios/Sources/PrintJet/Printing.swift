@@ -21,7 +21,7 @@ enum Printing {
     }
 
     static func send(
-        _ pdf: Data,
+        _ pdf: URL,
         title: String,
         photos: Bool,
         options: PrintOptions,
@@ -40,7 +40,7 @@ enum Printing {
 
         let controller = UIPrintInteractionController.shared
         controller.printInfo = info
-        controller.printingItem = pdf
+        controller.printingItem = pdf as NSURL
         paperChooser.size = options.paper.size
         controller.delegate = paperChooser
 

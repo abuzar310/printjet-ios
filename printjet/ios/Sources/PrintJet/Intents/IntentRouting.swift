@@ -71,6 +71,8 @@ private struct IntentRoutes: ViewModifier {
                 passport = false
                 photos = true
             case .passport:
+                // Straight to the guided camera (Passport/Camera/).
+                PassportView.requestCamera()
                 passport = true
             case .scanDocument:
                 // The scanner's review screen opens the camera itself, and explains when there is none.

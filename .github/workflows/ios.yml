@@ -63,6 +63,10 @@ jobs:
           tail -5 xcodebuild.log
           exit $status
 
+      # Printing ten 48 MP photos must keep peak memory bounded (Tests/PhotoMemory, ImageIO on macOS).
+      - name: Photo memory check
+        run: printjet/ios/Tests/PhotoMemory/run.sh
+
       - name: Pack PrintJet.ipa
         working-directory: printjet/ios
         run: |

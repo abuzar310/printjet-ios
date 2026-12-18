@@ -300,10 +300,18 @@ final class AppState: ObservableObject {
         PrintActivityController.holdBackground()
         job = .preparing
         Task { @MainActor in
-            let first = doc.pdf(faces: plan.passes[0], options: options)
+            // Drawn off the main thread, a page at a time, straight to files.
+            let first = Self.jobFile()
+            do {
+                try await doc.writePDF(faces: plan.passes[0], options: options, to: first)
+            } catch {
+                finish(ok: false, message: "Couldn't prepare the pages: \(error.localizedDescription)",
+                       title: doc.title, pages: pages, printer: printer)
+                return
+            }
             if plan.isManual {
                 do {
-                    try doc.pdf(faces: plan.passes[1], options: options).write(to: Self.backsFile, options: .atomic)
+                    try await doc.writePDF(faces: plan.passes[1], options: options, to: Self.backsFile)
                     // The address that answered, for sending side 2 after a relaunch.
                     pendingBacks = PendingBacks(title: doc.title, photos: doc.isPhotos, printer: target(printer), options: options,
                                                 pages: pages, sheets: sheets)
@@ -325,7 +333,15 @@ final class AppState: ObservableObject {
         }
     }
 
-    private func send(_ pdf: Data, title: String, photos: Bool, options: PrintOptions, duplex: FlipEdge?, printer: Printer) async -> (Bool, String) {
+    /// A fresh file for side 1 of a job; earlier jobs' files are removed.
+    private static func jobFile() -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("PrintJetJobs", isDirectory: true)
+        try? FileManager.default.removeItem(at: dir)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent(UUID().uuidString + ".pdf")
+    }
+
+    private func send(_ pdf: URL, title: String, photos: Bool, options: PrintOptions, duplex: FlipEdge?, printer: Printer) async -> (Bool, String) {
         await withCheckedContinuation { done in
             var answered = false
             Printing.send(pdf, title: title, photos: photos, options: options, duplex: duplex, to: target(printer)) { ok, message in
@@ -342,7 +358,7 @@ final class AppState: ObservableObject {
         guard let pending = pendingBacks else { return }
         if case .sending? = job { return }
         activityJob = ActivityJob(title: pending.title, printer: pending.printer.name, sides: 2, sheets: pending.sheets, side: 2)
-        guard let data = try? Data(contentsOf: Self.backsFile) else {
+        guard FileManager.default.fileExists(atPath: Self.backsFile.path) else {
             pendingBacks = nil
             finish(ok: false, message: "Side 2 was lost. Print the document again.", title: pending.title, pages: pending.pages, printer: pending.printer)
             return
@@ -351,7 +367,7 @@ final class AppState: ObservableObject {
                                               state: .init(stage: .sending, side: 2, sides: 2, sheets: pending.sheets))
         PrintActivityController.holdBackground()
         job = .sending(side: 2, of: 2)
-        let (ok, message) = await send(data, title: pending.title + " (side 2)", photos: pending.photos,
+        let (ok, message) = await send(Self.backsFile, title: pending.title + " (side 2)", photos: pending.photos,
                                        options: pending.options, duplex: nil, printer: pending.printer)
         // A failed side 2 stays waiting, so it can be sent again (Try again, or the Home card).
         if ok { pendingBacks = nil }

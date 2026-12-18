@@ -77,6 +77,8 @@ targets:
       - Sources/PrintJet/Imposition.swift
       - Sources/PrintJet/PrintDocument.swift
       - Sources/PrintJet/Printing.swift
+      - Sources/PrintJet/Imaging/PhotoSource.swift
+      - Sources/PrintJet/Imaging/PhotoSource+UIImage.swift
       - Sources/PrintJet/Views/Components.swift
       - Sources/PrintJet/Views/Glass.swift
     settings:

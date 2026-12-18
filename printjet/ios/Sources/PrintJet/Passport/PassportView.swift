@@ -310,8 +310,9 @@ struct PassportView: View {
         .onChange(of: pick) { _, items in
             guard let item = items.first else { return }
             Task {
-                if let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) {
-                    await editor.load(image, name: Self.name(for: item, data: data))
+                // Decoded at twice the 1600 px the maker works at, not the camera's full 48 MP.
+                if let image = await PhotoImport.image(item, maxPixel: 3200) {
+                    await editor.load(image, name: Self.name(for: item))
                 } else {
                     editor.say("Choose a photo (JPG, PNG, WebP or HEIC)")
                 }
@@ -327,6 +328,7 @@ struct PassportView: View {
                 }
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: Self.cameraRequest)) { _ in openRequestedCamera(after: 0.1) }
         .sheet(item: $sharing) { file in
             ShareSheet(items: [file.url]) { completed in
                 if completed, let done = file.done { editor.say(done) }
@@ -336,6 +338,8 @@ struct PassportView: View {
             if DemoMode.screen?.hasPrefix("passport-") == true, !editor.hasPhoto {
                 editor.loadDemo(DemoMode.photo(.portrait), face: DemoMode.portraitFace)
             }
+            // After the push to this screen has finished.
+            openRequestedCamera(after: 0.6)
             if DemoMode.screen == "passport-camera" {
                 // After the push to this screen has finished.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) { camera = true }
@@ -343,7 +347,24 @@ struct PassportView: View {
         }
     }
 
-    private static func name(for item: PhotosPickerItem, data: Data) -> String {
+    /// The "Make a passport photo" shortcut: open the guided camera when this screen shows (or
+    /// now, if it already does).
+    @MainActor private static var cameraRequested = false
+    private static let cameraRequest = Notification.Name("PrintJetPassportCameraRequest")
+
+    @MainActor static func requestCamera() {
+        guard PassportCameraModel.hasCamera else { return }
+        cameraRequested = true
+        NotificationCenter.default.post(name: cameraRequest, object: nil)
+    }
+
+    private func openRequestedCamera(after delay: Double) {
+        guard Self.cameraRequested else { return }
+        Self.cameraRequested = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { camera = true }
+    }
+
+    private static func name(for item: PhotosPickerItem) -> String {
         let ext = item.supportedContentTypes.first?.preferredFilenameExtension ?? "jpg"
         return "photo.\(ext)"
     }
@@ -403,7 +424,7 @@ struct PassportView: View {
         Card {
             VStack(alignment: .leading, spacing: 14) {
                 StepLabel(text: "1 · Upload photo").id("steps")
-                PhotosPicker(selection: $pick, maxSelectionCount: 1, matching: .images) {
+                PhotosPicker(selection: $pick, maxSelectionCount: 1, matching: .images, preferredItemEncoding: .current) {
                     VStack(spacing: 6) {
                         Image(systemName: "square.and.arrow.up").font(.title2).foregroundStyle(Color.brand)
                         Text("Tap to upload").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)

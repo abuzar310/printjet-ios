@@ -166,7 +166,9 @@ private struct PageThumbnail: View {
         }
         .frame(height: 100)
         // Drawn again only if the pages change under it.
-        .task(id: [index, doc.pageCount]) { image = doc.thumbnail(index, height: 100) }
+        .task(id: [index, doc.pageCount]) {
+            if let drawn = await doc.thumbnail(index, height: 100) { image = drawn }
+        }
     }
 }
 

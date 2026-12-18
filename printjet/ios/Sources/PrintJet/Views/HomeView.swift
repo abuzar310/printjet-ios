@@ -26,7 +26,7 @@ struct HomeView: View {
 
                     SectionTitle(text: "Print")
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: tileWidth), spacing: 12)], spacing: 12) {
-                        PhotosPicker(selection: $photoItems, maxSelectionCount: 20, matching: .images) {
+                        PhotosPicker(selection: $photoItems, maxSelectionCount: 20, matching: .images, preferredItemEncoding: .current) {
                             ActionTile(symbol: "photo.on.rectangle", title: "Photos", subtitle: "From your library")
                         }
                         Button { importing = true } label: {
@@ -111,15 +111,10 @@ struct HomeView: View {
             guard !items.isEmpty else { return }
             loadingPhotos = true
             Task {
-                var images: [UIImage] = []
-                for item in items {
-                    if let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) {
-                        images.append(image)
-                    }
-                }
+                let photos = await PhotoImport.sources(items)
                 loadingPhotos = false
                 photoItems = []
-                state.open(PrintDocument.images(images))
+                state.open(PrintDocument.photos(photos))
             }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf, .image, .plainText]) { result in

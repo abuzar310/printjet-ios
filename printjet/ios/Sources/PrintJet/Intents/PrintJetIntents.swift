@@ -127,7 +127,10 @@ struct PrintFileIntent: AppIntent {
         if isPDF {
             doc = PrintDocument.pdf(data, title: title)
         } else {
-            doc = UIImage(data: data).flatMap { PrintDocument.images([$0], title: title) }
+            // Kept as a file and decoded at print size, not as a whole 48 MP UIImage.
+            let url = PhotoFiles.newURL(extension: file.type?.preferredFilenameExtension ?? "jpg")
+            let photo = (try? data.write(to: url)) != nil ? PhotoSource(file: url, ownsFile: true) : nil
+            doc = photo.flatMap { PrintDocument.photos([$0], title: title) }
         }
         guard let doc else { throw IntentProblem("PrintJet can't open that file. It prints PDFs and pictures.") }
         try makeRoom()

@@ -125,16 +125,16 @@ final class ShareJob: NSObject, ObservableObject {
             guard let next else { left += 1; return }
             if let doc { doc.append(next) } else { doc = next }
         }
-        let images = parts.compactMap { if case .image(let data) = $0 { Self.uncachedImage(data) } else { nil } }
-        if images.count == parts.count, !images.isEmpty {
-            doc = PrintDocument.images(images)
+        let photos = parts.compactMap { if case .image(let data) = $0 { Self.photo(data) } else { nil } }
+        if photos.count == parts.count, !photos.isEmpty {
+            doc = PrintDocument.photos(photos)
         } else {
             for part in parts {
                 switch part {
                 case .pdf(let data, let title):
                     add(PrintDocument.pdf(data, title: title))
                 case .image(let data):
-                    add(Self.uncachedImage(data).flatMap { PrintDocument.images([$0]) })
+                    add(Self.photo(data).flatMap { PrintDocument.photos([$0]) })
                 case .web(let url):
                     let page = await WebPageRenderer.pdf(url, paper: options.paper.size, host: hostView)
                     add(page.flatMap { PrintDocument.pdf($0.data, title: $0.title) })
@@ -224,14 +224,11 @@ final class ShareJob: NSObject, ObservableObject {
         }
     }
 
-    /// A picture that is decoded each time it is drawn and let go after, instead of keeping
-    /// its pixels: 20 decoded photos (about 27 MB each) would not fit in an extension's memory.
-    /// Drawn into the job's PDF, its JPEG data can go in as it is.
-    nonisolated static func uncachedImage(_ data: Data) -> UIImage? {
-        let options = [kCGImageSourceShouldCache: false] as CFDictionary
-        guard let source = CGImageSourceCreateWithData(data as CFData, options),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, options) else { return nil }
-        return UIImage(cgImage: image)
+    /// The shrunk picture as a file-backed photo: decoded only when a sheet is drawn, never kept.
+    nonisolated static func photo(_ data: Data) -> PhotoSource? {
+        let url = PhotoFiles.newURL(extension: "jpg")
+        guard (try? data.write(to: url)) != nil else { return nil }
+        return PhotoSource(file: url, ownsFile: true)
     }
 
     /// The item as a file, readable only inside [read].
@@ -277,7 +274,7 @@ final class ShareJob: NSObject, ObservableObject {
         guard let doc = document else { return }
         let o = jobOptions
         sheets = doc.plan(options: o, selected: [], printerDuplex: false).sheets
-        preview = doc.previewFaces(options: o, selected: []).first.map { doc.preview(face: $0, options: o, width: 240) }
+        preview = doc.previewFaces(options: o, selected: []).first.map { doc.renderer.preview(face: $0, options: o, width: 240) }
     }
 
     private func save() {
@@ -332,7 +329,14 @@ final class ShareJob: NSObject, ObservableObject {
             // Lets "Sending" show before the PDF is drawn.
             try? await Task.sleep(for: .milliseconds(50))
             let plan = doc.plan(options: o, selected: [], printerDuplex: false)
-            let pdf = doc.pdf(faces: plan.faces, options: o)
+            let pdf = PhotoFiles.newURL(extension: "pdf")
+            do {
+                try await doc.writePDF(faces: plan.faces, options: o, to: pdf)
+            } catch {
+                self.phase = .ready
+                self.error = "Couldn't prepare the pages: \(error.localizedDescription)"
+                return
+            }
             let target = Printer(id: saved.url.absoluteString, name: saved.name, url: saved.url, location: nil, model: nil,
                                  color: nil, duplex: nil, formats: [], isManual: false)
             Printing.send(pdf, title: doc.title, photos: doc.isPhotos, options: o, duplex: nil, to: target) { [weak self] ok, message in
@@ -360,7 +364,11 @@ final class ShareJob: NSObject, ObservableObject {
         if let printer { info.printerID = printer.url.absoluteString }
         let controller = UIPrintInteractionController.shared
         controller.printInfo = info
-        controller.printingItem = doc.pdf(faces: plan.faces, options: o)
+        guard let pdf = try? doc.pdfFile(faces: plan.faces, options: o) else {
+            error = "Couldn't prepare the pages."
+            return
+        }
+        controller.printingItem = pdf as NSURL
         controller.delegate = self
         controller.present(animated: true) { [weak self] _, completed, error in
             guard let self else { return }
