@@ -3,24 +3,16 @@ import SwiftUI
 /// Settings → Appearance: System, Light or Dark, and the accent colour. Both apply at once
 /// (ThemeRoot.swift) and are kept in ThemeStore.
 ///
-/// Plain stacks and a small custom layout only: the first version, with LazyVGrid, AnyLayout and
-/// Grid in these rows, froze the Settings tab on its first layout in the simulator.
+/// The phones are drawn with Canvas (ThemePreview says why) and the swatches placed by a small
+/// custom layout.
 struct AppearanceSection: View {
     @AppStorage(ThemeStore.themeKey, store: ThemeStore.defaults) private var theme: ThemeMode = .system
     @AppStorage(ThemeStore.accentKey, store: ThemeStore.defaults) private var accent: AccentChoice = .blue
 
     var body: some View {
         Section("Appearance") {
-            if Probe.has("none") {
-                Text("Probe: none")
-            } else if Probe.has("theme") {
-                ThemeChooser(selection: $theme, accent: accent)
-            } else if Probe.has("accent") {
-                AccentChooser(selection: $accent)
-            } else {
-                ThemeChooser(selection: $theme, accent: accent)
-                AccentChooser(selection: $accent)
-            }
+            ThemeChooser(selection: $theme, accent: accent)
+            AccentChooser(selection: $accent)
         }
     }
 }
@@ -45,7 +37,7 @@ private struct ThemeChooser: View {
             }
         }
         .padding(.vertical, 6)
-        .sensoryFeedback(.selection, trigger: Probe.has("nofeedback") ? .system : selection)
+        .sensoryFeedback(.selection, trigger: selection)
     }
 
     private func option(_ mode: ThemeMode, rows: Bool) -> some View {
@@ -85,77 +77,71 @@ private struct ThemeChooser: View {
 
 /// A phone showing PrintJet's Home in [mode] and [accent]: a title, the printer card and the
 /// tiles, with the tab bar at the bottom.
+///
+/// Drawn in one Canvas. Built from stacks instead, with a ForEach of tiles in each option of the
+/// options' ForEach, it kept SwiftUI updating the Settings list without end in the iOS 26
+/// simulator, and the Settings tab never appeared.
 private struct ThemePreview: View {
     var mode: ThemeMode
     var accent: AccentChoice
     var selected: Bool
 
     var body: some View {
-        if Probe.has("plainpreview") {
-            RoundedRectangle(cornerRadius: 11).fill(accent.color)
-        } else {
-            real
-        }
-    }
-
-    private var real: some View {
-        let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
-        return ZStack {
+        Canvas { context, size in
+            let bounds = CGRect(origin: .zero, size: size)
+            let scale = min(size.width / 58, size.height / 104)
+            let outline = RoundedRectangle(cornerRadius: 11 * scale, style: .continuous)
+            context.clip(to: outline.path(in: bounds))
             switch mode {
-            case .light: screen(.light)
-            case .dark: screen(.dark)
+            case .light:
+                drawHome(in: &context, size: size, scale: scale, style: .light)
+            case .dark:
+                drawHome(in: &context, size: size, scale: scale, style: .dark)
             case .system:
-                screen(.light)
-                if Probe.has("nomask") {
-                    screen(.dark).frame(width: 20)
-                } else {
-                    screen(.dark).mask {
-                        HStack(spacing: 0) {
-                            Color.clear
-                            Rectangle()
-                        }
-                    }
-                }
+                drawHome(in: &context, size: size, scale: scale, style: .light)
+                var rightHalf = context
+                rightHalf.clip(to: Path(CGRect(x: size.width / 2, y: 0, width: size.width / 2, height: size.height)))
+                drawHome(in: &rightHalf, size: size, scale: scale, style: .dark)
             }
-        }
-        .clipShape(shape)
-        .overlay {
-            shape.strokeBorder(selected ? Color.brand : Color.primary.opacity(0.18), lineWidth: selected ? 2 : 1)
+            let line: CGFloat = selected ? 2 : 1
+            let border = selected ? accent.color : Color.primary.opacity(0.18)
+            context.stroke(outline.path(in: bounds.insetBy(dx: line / 2, dy: line / 2)), with: .color(border), lineWidth: line)
         }
         .accessibilityHidden(true)
     }
 
-    private func screen(_ scheme: ColorScheme) -> some View {
-        let card = Color(uiColor: .secondarySystemGroupedBackground)
-        return VStack(alignment: .leading, spacing: 4) {
-            Capsule().fill(Color.primary.opacity(0.8)).frame(width: 22, height: 3).padding(.top, 9)
-            RoundedRectangle(cornerRadius: 3, style: .continuous).fill(card).frame(height: 15)
-                .overlay(alignment: .leading) { badge(6).padding(.leading, 4) }
-            ForEach(0..<2, id: \.self) { _ in
-                HStack(spacing: 4) {
-                    ForEach(0..<2, id: \.self) { _ in
-                        RoundedRectangle(cornerRadius: 3, style: .continuous).fill(card).frame(height: 17)
-                            .overlay(alignment: .topLeading) { badge(5).padding(3) }
-                    }
-                }
-            }
-            Spacer(minLength: 0)
-            HStack(spacing: 0) {
-                ForEach(0..<4, id: \.self) { i in
-                    Circle().fill(i == 0 ? accent.color : Color.secondary.opacity(0.5)).frame(width: 4, height: 4)
-                        .frame(maxWidth: .infinity)
-                }
-            }
-            .padding(.bottom, 5)
-        }
-        .padding(.horizontal, 5)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(uiColor: .systemGroupedBackground))
-        .environment(\.colorScheme, Probe.has("noenv") ? .light : scheme)
-    }
+    /// Home in [style], whatever the app itself is in. Measured on a 58 × 104 phone.
+    private func drawHome(in context: inout GraphicsContext, size: CGSize, scale: CGFloat, style: UIUserInterfaceStyle) {
+        let traits = UITraitCollection(userInterfaceStyle: style)
+        let page = Color(uiColor: UIColor.systemGroupedBackground.resolvedColor(with: traits))
+        let card = Color(uiColor: UIColor.secondarySystemGroupedBackground.resolvedColor(with: traits))
+        let title = Color(uiColor: UIColor.label.resolvedColor(with: traits)).opacity(0.8)
+        let dot = Color(uiColor: UIColor.secondaryLabel.resolvedColor(with: traits)).opacity(0.5)
+        let tint = Color(uiColor: accent.uiColor.resolvedColor(with: traits))
 
-    private func badge(_ size: CGFloat) -> some View {
-        RoundedRectangle(cornerRadius: size * 0.3, style: .continuous).fill(accent.color).frame(width: size, height: size)
+        // Rectangle, corner radius and colour of each part.
+        var parts: [(CGRect, CGFloat, Color)] = [
+            (CGRect(x: 5, y: 9, width: 22, height: 3), 1.5, title),
+            (CGRect(x: 5, y: 16, width: 48, height: 15), 3, card),
+            (CGRect(x: 9, y: 20.5, width: 6, height: 6), 1.8, tint),
+        ]
+        for row in 0..<2 {
+            for column in 0..<2 {
+                let tile = CGRect(x: 5 + CGFloat(column) * 26, y: 35 + CGFloat(row) * 21, width: 22, height: 17)
+                parts.append((tile, 3, card))
+                parts.append((CGRect(x: tile.minX + 3, y: tile.minY + 3, width: 5, height: 5), 1.5, tint))
+            }
+        }
+        for tab in 0..<4 {
+            let x = 5 + 12 * (CGFloat(tab) + 0.5)
+            parts.append((CGRect(x: x - 2, y: 95, width: 4, height: 4), 2, tab == 0 ? tint : dot))
+        }
+
+        context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(page))
+        for (rect, radius, color) in parts {
+            let scaled = CGRect(x: rect.minX * scale, y: rect.minY * scale, width: rect.width * scale, height: rect.height * scale)
+            context.fill(RoundedRectangle(cornerRadius: radius * scale, style: .continuous).path(in: scaled), with: .color(color))
+        }
     }
 }
 
@@ -173,22 +159,14 @@ private struct AccentChooser: View {
                 Text(selection.name).foregroundStyle(.secondary)
             }
             .accessibilityElement(children: .combine)
-            if Probe.has("hstack") {
-                HStack(spacing: 0) {
-                    ForEach(AccentChoice.allCases) { choice in
-                        swatchButton(choice)
-                    }
-                }
-            } else {
-                SwatchRows {
-                    ForEach(AccentChoice.allCases) { choice in
-                        swatchButton(choice)
-                    }
+            SwatchRows {
+                ForEach(AccentChoice.allCases) { choice in
+                    swatchButton(choice)
                 }
             }
         }
         .padding(.vertical, 6)
-        .sensoryFeedback(.selection, trigger: Probe.has("nofeedback") ? .blue : selection)
+        .sensoryFeedback(.selection, trigger: selection)
     }
 
     private func swatchButton(_ choice: AccentChoice) -> some View {

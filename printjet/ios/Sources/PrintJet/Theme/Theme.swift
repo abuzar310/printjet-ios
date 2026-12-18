@@ -87,18 +87,9 @@ enum AccentChoice: String, CaseIterable, Identifiable {
     /// Light or dark shade, whichever the view is drawn in. Each choice has one such colour for
     /// the whole run: a new one on every update would look like a new tint to SwiftUI, and every
     /// screen would redraw whenever the app's root does.
-    var uiColor: UIColor {
-        if Probe.has("nocache") {
-            let light = UIColor(themeRGB: shades.light), dark = UIColor(themeRGB: shades.dark)
-            return UIColor { $0.userInterfaceStyle == .dark ? dark : light }
-        }
-        return Self.dynamicColors[self] ?? UIColor(themeRGB: shades.light)
-    }
+    var uiColor: UIColor { Self.dynamicColors[self] ?? UIColor(themeRGB: shades.light) }
 
-    var color: Color {
-        if Probe.has("nocache") { return Color(uiColor: uiColor) }
-        return Self.colors[self] ?? Color(uiColor: uiColor)
-    }
+    var color: Color { Self.colors[self] ?? Color(uiColor: uiColor) }
 
     private static let dynamicColors: [AccentChoice: UIColor] = Dictionary(
         uniqueKeysWithValues: allCases.map { choice -> (AccentChoice, UIColor) in
@@ -150,14 +141,4 @@ private extension UIColor {
         self.init(red: CGFloat((rgb >> 16) & 0xFF) / 255, green: CGFloat((rgb >> 8) & 0xFF) / 255,
                   blue: CGFloat(rgb & 0xFF) / 255, alpha: 1)
     }
-}
-
-/// PROBE ONLY: flags from -PJProbe a,b,c
-enum Probe {
-    static let flags: Set<String> = {
-        let a = ProcessInfo.processInfo.arguments
-        guard let i = a.firstIndex(of: "-PJProbe"), i + 1 < a.count else { return [] }
-        return Set(a[i + 1].split(separator: ",").map(String.init))
-    }()
-    static func has(_ flag: String) -> Bool { flags.contains(flag) }
 }
