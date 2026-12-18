@@ -68,17 +68,21 @@ jobs:
             xcrun simctl launch "$DEVICE" app.printjet.ios -PJScreen "$1"
             # The passport screens load a photo and scroll first; give them longer. The Live
             # Activity screens measure and scale their drawing once laid out.
-            case "$1" in passport-*) sleep 12 ;; live-activity*) sleep 8 ;; *) sleep 6 ;; esac
+            case "$1" in passport-*) sleep 12 ;; web-preview) sleep 25 ;; live-activity*) sleep 8 ;; *) sleep 6 ;; esac
+            case "$1" in passport-*) sleep 12 ;; live-activity*|docscan*) sleep 8 ;; *) sleep 6 ;; esac
+            case "$1" in passport-*) sleep 12 ;; web-preview) sleep 25 ;; live-activity*|docscan*) sleep 8 ;; *) sleep 6 ;; esac
             xcrun simctl io "$DEVICE" screenshot "shots/$2.png"
           }
           xcrun simctl ui "$DEVICE" appearance light
           n=1
-          for s in home passport-tool passport-controls passport-downloads passport printers printer-ink photos document pages layout sides size paper booklet turnover done ipp-sending home-side2 live-activity live-activity-turnover activity settings; do
+          for s in home passport-tool passport-controls passport-downloads passport printers printer-ink photos document pages layout sides size paper booklet turnover done ipp-sending share-sheet home-side2 live-activity live-activity-turnover activity settings scan copy intent-check-printer web web-preview text text-preview passport-camera docscan docscan-original; do
             shoot "$s" "$(printf %02d $n)-$s"; n=$((n+1))
           done
           xcrun simctl ui "$DEVICE" appearance dark
           shoot home "$(printf %02d $n)-home-dark"; n=$((n+1))
           shoot document "$(printf %02d $n)-document-dark"; n=$((n+1))
+          shoot share-sheet "$(printf %02d $n)-share-sheet-dark"; n=$((n+1))
+          shoot docscan "$(printf %02d $n)-docscan-dark"; n=$((n+1))
           shoot live-activity "$(printf %02d $n)-live-activity-dark"
           ls -la shots
 

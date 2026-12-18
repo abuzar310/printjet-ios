@@ -318,8 +318,14 @@ struct PassportView: View {
                 pick = []
             }
         }
-        .sheet(isPresented: $camera) {
-            CameraPicker { image in Task { await editor.load(image, name: "camera-photo.jpg") } }.ignoresSafeArea()
+        // The guided camera (Camera/); its photo comes straight in and is fitted to the guides.
+        .fullScreenCover(isPresented: $camera) {
+            PassportCameraView(preset: editor.preset) { image in
+                Task {
+                    await editor.load(image, name: "camera-photo.jpg")
+                    await editor.autoFit()
+                }
+            }
         }
         .sheet(item: $sharing) { file in
             ShareSheet(items: [file.url]) { completed in
@@ -329,6 +335,10 @@ struct PassportView: View {
         .onAppear {
             if DemoMode.screen?.hasPrefix("passport-") == true, !editor.hasPhoto {
                 editor.loadDemo(DemoMode.photo(.portrait), face: DemoMode.portraitFace)
+            }
+            if DemoMode.screen == "passport-camera" {
+                // After the push to this screen has finished.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { camera = true }
             }
         }
     }
@@ -416,8 +426,8 @@ struct PassportView: View {
                     .padding(.leading, 12)
                     .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 11))
                 }
-                if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                    wide("Take a photo (front camera)", "camera", style: .ghost) { camera = true }
+                if PassportCameraModel.hasCamera {
+                    wide("Take a photo with guides", "camera", style: .ghost) { camera = true }
                 }
                 if editor.hasPhoto {
                     wide("Auto-fit face", "wand.and.stars", style: .accent) { Task { await editor.autoFit() } }
@@ -688,7 +698,7 @@ private struct PhotoFrame: View {
             // Over the frame, not in the stack with the photo: the stack grows to the zoomed photo.
             .overlay(alignment: .topLeading) {
                 if editor.showGuides {
-                    Guides(preset: editor.preset)
+                    PassportGuides(preset: editor.preset)
                         .frame(width: geo.size.width, height: geo.size.height)
                         .allowsHitTesting(false)
                 }
@@ -720,12 +730,14 @@ private struct PhotoFrame: View {
 }
 
 /// drawGuides(): the frame edge, crown and chin lines, the green eye line and the face oval.
-private struct Guides: View {
+/// The passport camera draws them too, all in [highlight] once the face lines up.
+struct PassportGuides: View {
     var preset: PassportPreset
+    var highlight: Color? = nil
 
     var body: some View {
         Canvas { ctx, size in
-            let blue = Color(red: 91 / 255, green: 140 / 255, blue: 1)
+            let blue = highlight ?? Color(red: 91 / 255, green: 140 / 255, blue: 1)
             let green = Color(red: 58 / 255, green: 214 / 255, blue: 160 / 255)
             ctx.stroke(Path(CGRect(x: 0.5, y: 0.5, width: size.width - 1, height: size.height - 1)), with: .color(blue.opacity(0.9)), lineWidth: 1)
             let crown = size.height * preset.crownLine
@@ -742,7 +754,7 @@ private struct Guides: View {
             line(eyes, green.opacity(0.85))
             let h = chin - crown, w = h * 0.74
             ctx.stroke(Path(ellipseIn: CGRect(x: size.width / 2 - w / 2, y: crown, width: w, height: h)),
-                       with: .color(.white.opacity(0.7)), lineWidth: 1)
+                       with: .color(highlight ?? Color.white.opacity(0.7)), lineWidth: highlight == nil ? 1 : 2)
             ctx.draw(Text("eye line").font(.system(size: 10)).foregroundStyle(green.opacity(0.95)), at: CGPoint(x: 6, y: eyes - 3), anchor: .bottomLeading)
             ctx.draw(Text("crown").font(.system(size: 10)).foregroundStyle(blue.opacity(0.85)), at: CGPoint(x: 6, y: crown - 3), anchor: .bottomLeading)
             ctx.draw(Text("chin").font(.system(size: 10)).foregroundStyle(blue.opacity(0.85)), at: CGPoint(x: 6, y: chin - 3), anchor: .bottomLeading)

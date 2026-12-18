@@ -9,6 +9,7 @@ struct PrintView: View {
     @State private var sheet: OptionSheet?
     @State private var addingPhotos: [PhotosPickerItem] = []
     @State private var importing = false
+    @State private var scanning = false
     @Environment(\.hidePrintScreen) private var hidePrintScreen
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -33,6 +34,7 @@ struct PrintView: View {
                                     Label("Add photos", systemImage: "photo.on.rectangle")
                                 }
                                 Button { importing = true } label: { Label("Add a file", systemImage: "doc") }
+                                Button { scanning = true } label: { Label("Scan document", systemImage: "doc.viewfinder") }
                             } label: {
                                 Image(systemName: "plus")
                             }
@@ -77,6 +79,10 @@ struct PrintView: View {
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf, .image]) { result in
             if case .success(let url) = result { state.append(PrintDocument.file(at: url)) }
+        }
+        .sheet(isPresented: $scanning) {
+            NavigationStack { DocScanView(mode: .append, paper: state.options.paper) }
+                .environmentObject(state)
         }
     }
 

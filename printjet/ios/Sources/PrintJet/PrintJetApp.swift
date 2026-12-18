@@ -8,12 +8,16 @@ struct PrintJetApp: App {
         WindowGroup {
             if let screen = DemoMode.screen, DemoMode.showsLiveActivity {
                 LiveActivityGallery(screen: screen)
+            } else if DemoMode.screen == "share-sheet" {
+                ShareSheetDemo()
+            } else if DemoMode.screen == "intent-check-printer" {
+                IntentSnippetGallery()
             } else {
                 RootView()
                     .environmentObject(state)
                     .tint(.brand)
-                    // "Open in PrintJet" from Files, Mail and other apps.
-                    .onOpenURL { url in state.open(PrintDocument.file(at: url)) }
+                    // "Open in PrintJet" from Files, Mail and other apps; web links and text files.
+                    .onOpenURL { url in WebText.shared.handle(url, state: state) }
             }
         }
     }
@@ -45,6 +49,8 @@ struct RootView: View {
                 .tag(Tab.settings)
         }
         .minimizingTabBar()
+        .routesToHome(tab: $tab)
+        .webTextComposer()
         .tabAccessory(isEnabled: printHidden && state.document != nil) {
             JobAccessory(job: state.job, title: state.document?.title ?? "", printer: state.selected?.name,
                          isShowing: printHidden, onOpen: { printHidden = false }, onClose: { state.closeDocument() })

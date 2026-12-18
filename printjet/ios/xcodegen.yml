@@ -31,6 +31,8 @@ targets:
       # Copied into PrintJet.app/PlugIns.
       - target: PrintJetLiveActivity
         embed: true
+      - target: PrintJetShare
+        embed: true
 
   # The print job's Live Activity (Lock Screen and Dynamic Island). Its own App ID, so a free
   # Apple ID sideload signs two App IDs for PrintJet.
@@ -54,6 +56,36 @@ targets:
         CURRENT_PROJECT_VERSION: "@BUILD@"
         # PrintActivity.swift leaves out the intents' calls into the app.
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) WIDGET_EXTENSION"
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGNING_ALLOWED: NO
+
+  # PrintJet in the share sheet of Photos, Safari, Files and Mail. It prints by itself with
+  # AirPrint, so it needs no App Group (which a free Apple ID may not get). Its own App ID: with
+  # it, a free Apple ID sideload signs three App IDs for PrintJet.
+  PrintJetShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ShareExtension
+        excludes:
+          - Info.plist
+      # Shared with the app: the sheet, and the code that lays out and sends a job.
+      - Sources/PrintJet/Share
+      - Sources/PrintJet/Models.swift
+      - Sources/PrintJet/Imposition.swift
+      - Sources/PrintJet/PrintDocument.swift
+      - Sources/PrintJet/Printing.swift
+      - Sources/PrintJet/Views/Components.swift
+      - Sources/PrintJet/Views/Glass.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.printjet.ios.Share
+        PRODUCT_NAME: PrintJetShare
+        INFOPLIST_FILE: ShareExtension/Info.plist
+        MARKETING_VERSION: "@VERSION@"
+        CURRENT_PROJECT_VERSION: "@BUILD@"
         APPLICATION_EXTENSION_API_ONLY: YES
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
