@@ -392,21 +392,13 @@ private struct FitToScreen<Content: View>: View {
             let scale = natural.height > 0
                 ? min(1, geo.size.height / natural.height, geo.size.width / max(natural.width, 1))
                 : 1
+            // Measured on the content itself (the size before scaling, so no feedback loop): the
+            // preference round trip used before never delivered a size, so nothing was scaled.
             content
                 .fixedSize()
-                .background(GeometryReader { inner in
-                    Color.clear.preference(key: NaturalSize.self, value: inner.size)
-                })
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { natural = $0 }
                 .scaleEffect(scale, anchor: .top)
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
         }
-        .onPreferenceChange(NaturalSize.self) { size in
-            MainActor.assumeIsolated { natural = size }
-        }
     }
-}
-
-private struct NaturalSize: PreferenceKey {
-    static let defaultValue = CGSize.zero
-    static func reduce(value: inout CGSize, nextValue: () -> CGSize) { value = nextValue() }
 }

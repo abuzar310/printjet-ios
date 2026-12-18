@@ -192,7 +192,8 @@ struct PrintView: View {
             HStack(spacing: 14) {
                 IconBadge(symbol: "printer", size: 40)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(state.selected?.name ?? "Choose a printer").lineLimit(stacked ? 3 : 1)
+                    // Two lines, so a long name keeps its model number (HP Smart Tank 580-590 series).
+                    Text(state.selected?.name ?? "Choose a printer").lineLimit(stacked ? 3 : 2)
                     Text(state.selected?.capabilities.nilIfEmpty ?? (state.selected == nil ? "None selected" : "On this network"))
                         .font(.footnote).foregroundStyle(.secondary).lineLimit(stacked ? 3 : 1)
                     if stacked, state.selected != nil { StatusPill(readiness: state.readiness).padding(.top, 4) }
@@ -337,7 +338,9 @@ enum Summary {
         var parts = [o.layout.short]
         if doc.isPhotos { parts.append(o.imageSize.short) }
         parts.append(o.scaling.short)
-        parts.append(sides(o, printer: state.selected))
+        // The layout already says Booklet: say only how its two sides are printed.
+        parts.append(o.layout == .booklet ? (state.selected?.duplex == true ? Sides.printer.short : Sides.manual.short)
+                                          : sides(o, printer: state.selected))
         parts.append("Copies \(o.copies)")
         parts.append(pages(o, doc: doc, state: state))
         return parts.joined(separator: " · ")
