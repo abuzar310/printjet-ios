@@ -1,0 +1,405 @@
+import SwiftUI
+import UIKit
+
+/// Everything the screens share: printers, the chosen one, the open document, the running job.
+/// One for the app, shared with the Live Activity's buttons (PrintActivity.swift).
+@MainActor
+final class AppState: ObservableObject {
+
+    static let shared = AppState()
+
+    @Published private(set) var discovered: [Printer] = []
+    @Published private(set) var manual: [Printer] = []
+    @Published private(set) var scanning = false
+    @Published private(set) var reachable: [String: Bool] = [:]
+    /// The address that answered for each printer; jobs go there.
+    @Published private(set) var printURL: [String: URL] = [:]
+    /// What the last check tried, for the printer's details screen.
+    @Published private(set) var lastCheck: [String: [AddressCheck]] = [:]
+    private var checking: Set<String> = []
+    private var retry: Task<Void, Never>?
+    @Published var selectedID: String? = nil {
+        didSet { defaults.set(selectedID, forKey: "printer") }
+    }
+    @Published var options = PrintOptions() {
+        didSet { save(options, "options") }
+    }
+    @Published var document: PrintDocument?
+    /// The running job; every change also goes to the Live Activity.
+    @Published var job: JobStage? { didSet { syncActivity() } }
+    @Published private(set) var history: [HistoryEntry] = []
+    @Published var openError: String?
+    /// A screen Siri, Shortcuts or the Action button asked for (Intents/IntentRouting.swift).
+    @Published var route: AppRoute?
+
+    private let defaults = UserDefaults.standard
+    private lazy var discovery = PrinterDiscovery(
+        onChange: { [weak self] list in
+            self?.discovered = list
+            self?.autoSelect()
+        },
+        onScanning: { [weak self] busy in self?.scanning = busy }
+    )
+
+    private init() {
+        selectedID = UserDefaults.standard.string(forKey: "printer")
+        options = Self.load("options") ?? PrintOptions()
+        history = Self.load("history") ?? []
+        manual = Self.load("manual") ?? []
+        // A two-sided job left waiting for side 2 by the last run (the app may have been closed).
+        if let waiting: PendingBacks = Self.load("pendingBacks") {
+            if FileManager.default.fileExists(atPath: Self.backsFile.path) {
+                pendingBacks = waiting
+                activityJob = ActivityJob(title: waiting.title, printer: waiting.printer.name, sides: 2, sheets: waiting.sheets)
+            } else {
+                defaults.removeObject(forKey: "pendingBacks")
+            }
+        }
+        PrintActivityController.resume(waiting: pendingBacks.map {
+            PrintActivityAttributes.ContentState(stage: .turnOver, side: 1, sides: 2, sheets: $0.sheets)
+        })
+    }
+
+    var printers: [Printer] { discovered + manual }
+
+    var selected: Printer? { printers.first { $0.id == selectedID } }
+
+    var readiness: Readiness {
+        guard let p = selected else { return scanning ? .searching : .none }
+        switch reachable[p.id] {
+        case true?: return .ready
+        case false?: return .unreachable
+        case nil: return .checking
+        }
+    }
+
+    // MARK: - Printers
+
+    func scan() { discovery.start() }
+
+    func stopScan() { discovery.stop() }
+
+    func choose(_ p: Printer) {
+        selectedID = p.id
+        checkReachable(p)
+    }
+
+    func addManual(address: String) -> String? {
+        guard let p = PrinterDiscovery.manualPrinter(address: address) else {
+            return "Enter an IP address, like 192.168.1.20"
+        }
+        manual.removeAll { $0.id == p.id }
+        manual.append(p)
+        save(manual, "manual")
+        choose(p)
+        return nil
+    }
+
+    func removeManual(_ p: Printer) {
+        manual.removeAll { $0.id == p.id }
+        save(manual, "manual")
+        if selectedID == p.id { selectedID = nil }
+    }
+
+    /// Picks the only printer on the network when nothing was chosen before, and asks the chosen
+    /// one again whenever the list changes while it isn't answering (a printer asleep when the
+    /// app opened is found again once it wakes).
+    private func autoSelect() {
+        if selectedID == nil, printers.count == 1, let only = printers.first { choose(only) }
+        if let p = selected, reachable[p.id] != true { checkReachable(p) }
+    }
+
+    /**
+     Asks the printer whether it is there, at each of its addresses in turn (its Bonjour name, its
+     other Bonjour service, its IP address) until one answers; jobs then go to that address.
+     While the chosen printer doesn't answer, it is asked again every 15 seconds.
+     [showChecking] shows "Checking…" meanwhile, for a check the user asked for.
+     */
+    func checkReachable(_ p: Printer? = nil, showChecking: Bool = false) {
+        guard let p = p ?? selected, !checking.contains(p.id) else { return }
+        checking.insert(p.id)
+        if showChecking { reachable[p.id] = nil }
+        Task { @MainActor in
+            var tried: [AddressCheck] = []
+            var answered: URL?
+            for url in p.allURLs {
+                let ok = await Self.contact(url)
+                tried.append(AddressCheck(url: url, ok: ok, date: Date()))
+                if ok { answered = url; break }
+            }
+            checking.remove(p.id)
+            lastCheck[p.id] = tried
+            if let answered { printURL[p.id] = answered }
+            reachable[p.id] = answered != nil
+            NSLog("PrintJet: %@ %@", p.name, tried.map { "\($0.url.absoluteString) \($0.ok ? "answered" : "no answer")" }.joined(separator: ", "))
+            scheduleRetry()
+        }
+    }
+
+    private static func contact(_ url: URL) async -> Bool {
+        await withCheckedContinuation { done in
+            UIPrinter(url: url).contactPrinter { ok in done.resume(returning: ok) }
+        }
+    }
+
+    private func scheduleRetry() {
+        retry?.cancel()
+        guard let p = selected, reachable[p.id] == false else { return }
+        retry = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(15))
+            guard !Task.isCancelled, let self, UIApplication.shared.applicationState == .active else { return }
+            self.checkReachable(self.selected)
+        }
+    }
+
+    /// [p] with the address that last answered, for sending a job.
+    private func target(_ p: Printer) -> Printer {
+        var t = p
+        if let url = printURL[p.id] { t.url = url }
+        return t
+    }
+
+    // MARK: - Documents and jobs
+
+    /// Settings to put back when the document closes (the passport maker uses its own).
+    private var restoreOptions: PrintOptions?
+
+    /// Opens [doc] with [temporaryOptions]; the user's own settings return when it closes.
+    func open(_ doc: PrintDocument?, temporaryOptions: PrintOptions) {
+        guard doc != nil else { return open(doc) }
+        if restoreOptions == nil { restoreOptions = options }
+        options = temporaryOptions
+        open(doc)
+    }
+
+    func open(_ doc: PrintDocument?) {
+        if let doc {
+            selectedPages = Set(0..<doc.pageCount)
+            document = doc
+        } else {
+            openError = "PrintJet can't open that file. It prints PDFs and pictures."
+        }
+    }
+
+    func openTestPage() {
+        open(PrintDocument.testPage(printerName: selected?.name ?? "your printer"))
+    }
+
+    func closeDocument() {
+        if case .sending? = job { return }
+        if case .turnOver? = job { pendingBacks = nil }
+        job = nil
+        document = nil
+        if let saved = restoreOptions {
+            options = saved
+            restoreOptions = nil
+        }
+    }
+
+    /// The backs of a two-sided-by-hand job, sent when the user has turned the stack over. Kept on
+    /// disk, so "Print side 2" works from the Live Activity after iOS has closed the app.
+    struct PendingBacks: Codable, Equatable {
+        var title: String
+        var photos: Bool
+        var printer: Printer
+        var options: PrintOptions
+        var pages: Int
+        var sheets: Int
+    }
+    @Published private(set) var pendingBacks: PendingBacks? {
+        didSet {
+            guard !DemoMode.isOn else { return }
+            if let pendingBacks { save(pendingBacks, "pendingBacks") } else {
+                defaults.removeObject(forKey: "pendingBacks")
+                try? FileManager.default.removeItem(at: Self.backsFile)
+            }
+        }
+    }
+    private static var backsFile: URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("pending-backs.pdf")
+    }
+
+    /// The job the Live Activity shows. Nil when no activity belongs to the current [job].
+    private struct ActivityJob {
+        var title: String
+        var printer: String
+        var sides: Int
+        var sheets: Int
+        /// The side being sent, or last sent.
+        var side = 1
+    }
+    private var activityJob: ActivityJob?
+
+    /// Mirrors [job] on the Live Activity, and gives back the background time once nothing is
+    /// being sent.
+    private func syncActivity() {
+        guard var info = activityJob else { return }
+        typealias State = PrintActivityAttributes.ContentState
+        switch job {
+        case .preparing?:
+            PrintActivityController.update(State(stage: .preparing, side: 1, sides: info.sides, sheets: info.sheets))
+        case let .sending(side, of)?:
+            info.side = side
+            activityJob = info
+            PrintActivityController.update(State(stage: .sending, side: side, sides: of, sheets: info.sheets))
+        case let .turnOver(sheets)?:
+            PrintActivityController.update(State(stage: .turnOver, side: 1, sides: 2, sheets: sheets))
+            PrintActivityController.releaseBackground()
+        case let .done(ok, message)?:
+            PrintActivityController.finish(State(stage: ok ? .done : .failed, side: info.side, sides: info.sides,
+                                                 sheets: info.sheets, message: message))
+            PrintActivityController.releaseBackground()
+            activityJob = nil
+        case nil:
+            PrintActivityController.endNow()
+            PrintActivityController.releaseBackground()
+            activityJob = nil
+        }
+    }
+
+    /// Screenshot mode: the option sheet the print screen opens with.
+    @Published var demoSheet: String?
+
+    /// Screenshot mode: sample printers in place of a scan, with a few past jobs.
+    func installDemo(printers: [Printer], selected: String) {
+        discovered = printers
+        for p in printers { reachable[p.id] = true }
+        selectedID = selected
+        history = [
+            HistoryEntry(title: "Boarding pass", pages: 1, printer: printers[0].name, date: Date().addingTimeInterval(-600), ok: true, message: ""),
+            HistoryEntry(title: "3 photos", pages: 3, printer: printers[0].name, date: Date().addingTimeInterval(-7200), ok: true, message: ""),
+        ]
+    }
+
+    /// Screenshot mode: side 2 of a two-sided job left waiting, as after a relaunch.
+    func installDemoBacks(title: String, sheets: Int) {
+        guard let printer = selected else { return }
+        pendingBacks = PendingBacks(title: title, photos: false, printer: printer, options: options, pages: sheets * 2, sheets: sheets)
+    }
+
+    /// Pages ticked in the page picker when Pages is "Selected".
+    @Published var selectedPages: Set<Int> = []
+
+    func print() {
+        guard let doc = document, let printer = selected else { return }
+        let options = self.options
+        let plan = doc.plan(options: options, selected: selectedPages, printerDuplex: printer.duplex == true)
+        guard plan.sheets > 0 else {
+            activityJob = nil
+            job = .done(ok: false, message: "No pages are selected. Choose pages to print in Pages.")
+            return
+        }
+        let pages = plan.faces.reduce(0) { $0 + $1.placements.count }
+        let sides = plan.isManual ? 2 : 1, sheets = plan.passes[0].count
+        // On the Lock Screen and in the Dynamic Island, and kept running if the user leaves the app.
+        activityJob = ActivityJob(title: doc.title, printer: printer.name, sides: sides, sheets: sheets)
+        PrintActivityController.start(title: doc.title, printer: printer.name,
+                                      state: .init(stage: .preparing, side: 1, sides: sides, sheets: sheets))
+        PrintActivityController.holdBackground()
+        job = .preparing
+        Task { @MainActor in
+            let first = doc.pdf(faces: plan.passes[0], options: options)
+            if plan.isManual {
+                do {
+                    try doc.pdf(faces: plan.passes[1], options: options).write(to: Self.backsFile, options: .atomic)
+                    // The address that answered, for sending side 2 after a relaunch.
+                    pendingBacks = PendingBacks(title: doc.title, photos: doc.isPhotos, printer: target(printer), options: options,
+                                                pages: pages, sheets: sheets)
+                } catch {
+                    finish(ok: false, message: "Couldn't keep side 2 for later: \(error.localizedDescription)",
+                           title: doc.title, pages: pages, printer: printer)
+                    return
+                }
+            }
+            job = .sending(side: 1, of: sides)
+            let (ok, message) = await send(first, title: doc.title, photos: doc.isPhotos, options: options,
+                                           duplex: plan.printerDuplex, printer: printer)
+            if ok && plan.isManual {
+                job = .turnOver(sheets: sheets)
+            } else {
+                if plan.isManual { pendingBacks = nil }
+                finish(ok: ok, message: message, title: doc.title, pages: pages, printer: printer)
+            }
+        }
+    }
+
+    private func send(_ pdf: Data, title: String, photos: Bool, options: PrintOptions, duplex: FlipEdge?, printer: Printer) async -> (Bool, String) {
+        await withCheckedContinuation { done in
+            var answered = false
+            Printing.send(pdf, title: title, photos: photos, options: options, duplex: duplex, to: target(printer)) { ok, message in
+                guard !answered else { return }
+                answered = true
+                done.resume(returning: (ok, message))
+            }
+        }
+    }
+
+    /// Two-sided by hand: print the backs now that the stack is back in the tray. From the job
+    /// screen, the Home card or the Live Activity's button; returns once the job is sent.
+    func printBacks() async {
+        guard let pending = pendingBacks else { return }
+        if case .sending? = job { return }
+        activityJob = ActivityJob(title: pending.title, printer: pending.printer.name, sides: 2, sheets: pending.sheets, side: 2)
+        guard let data = try? Data(contentsOf: Self.backsFile) else {
+            pendingBacks = nil
+            finish(ok: false, message: "Side 2 was lost. Print the document again.", title: pending.title, pages: pending.pages, printer: pending.printer)
+            return
+        }
+        PrintActivityController.startIfNeeded(title: pending.title, printer: pending.printer.name,
+                                              state: .init(stage: .sending, side: 2, sides: 2, sheets: pending.sheets))
+        PrintActivityController.holdBackground()
+        job = .sending(side: 2, of: 2)
+        let (ok, message) = await send(data, title: pending.title + " (side 2)", photos: pending.photos,
+                                       options: pending.options, duplex: nil, printer: pending.printer)
+        // A failed side 2 stays waiting, so it can be sent again (Try again, or the Home card).
+        if ok { pendingBacks = nil }
+        finish(ok: ok, message: ok ? "Both sides printed on \(pending.printer.name)." : message + " Side 2 is kept, so you can try again.",
+               title: pending.title, pages: pending.pages, printer: pending.printer)
+    }
+
+    /// Two-sided by hand: keep side 1 only.
+    func cancelBacks() {
+        guard let pending = pendingBacks else { return }
+        if case .sending? = job { return }
+        activityJob = ActivityJob(title: pending.title, printer: pending.printer.name, sides: 2, sheets: pending.sheets)
+        pendingBacks = nil
+        finish(ok: true, message: "Printed the first side only.", title: pending.title, pages: pending.pages, printer: pending.printer)
+    }
+
+    private func finish(ok: Bool, message: String, title: String, pages: Int, printer: Printer) {
+        job = .done(ok: ok, message: message)
+        history.insert(HistoryEntry(title: title, pages: pages, printer: printer.name,
+                                    date: Date(), ok: ok, message: message), at: 0)
+        history = Array(history.prefix(30))
+        save(history, "history")
+        checkReachable(printer)
+    }
+
+    /// Adds another file's pages to the open job.
+    func append(_ more: PrintDocument?) {
+        guard let more else {
+            openError = "PrintJet can't open that file. It prints PDFs and pictures."
+            return
+        }
+        document?.append(more)
+        objectWillChange.send()
+    }
+
+    func clearHistory() {
+        history = []
+        save(history, "history")
+    }
+
+    // MARK: - Storage
+
+    private func save<T: Encodable>(_ value: T, _ key: String) {
+        if let data = try? JSONEncoder().encode(value) { defaults.set(data, forKey: key) }
+    }
+
+    private static func load<T: Decodable>(_ key: String) -> T? {
+        guard let data = UserDefaults.standard.data(forKey: key) else { return nil }
+        return try? JSONDecoder().decode(T.self, from: data)
+    }
+}
