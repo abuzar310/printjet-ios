@@ -449,6 +449,15 @@ final class AppState: ObservableObject {
      */
     func cancelJob() async {
         guard !cancelling else { return }
+        // The printer is asked even if PrintJet goes to the background meanwhile (after "Sent" or
+        // at the turn-over nothing else holds the time). A job still running keeps its own hold.
+        PrintActivityController.holdBackground()
+        defer {
+            switch job {
+            case .preparing?, .sending?: break
+            default: PrintActivityController.releaseBackground()
+            }
+        }
         switch job {
         case .preparing?:
             cancelling = true
@@ -488,8 +497,9 @@ final class AppState: ObservableObject {
             cancelling = false
             guard case .done? = job else { return }
             let message = report.message(sheets: nil, part: .whole)
-            if report.kind == .alreadyFinished {
-                // Nothing left to stop: the job stays printed.
+            guard report.kind == .stopped else {
+                // Already printed, or the printer didn't stop it (no answer, can't, refused): the
+                // job stays sent, with what happened and what to do.
                 job = .done(ok: true, message: message)
                 return
             }
@@ -502,6 +512,7 @@ final class AppState: ObservableObject {
                 history[i].message = message
                 save(history, "history")
             }
+            WidgetReload.all()
         case nil:
             // Launched by the Live Activity's Cancel after iOS closed PrintJet mid-job: the direct
             // job the last run left at the printer is cancelled, and a side 2 it kept is dropped
@@ -551,6 +562,11 @@ final class AppState: ObservableObject {
     /// Cancel print: the job stopped; [report] says how far it got.
     private func finishCancelled(_ report: StopReport, part: StopReport.Part, sheets: Int, sides: Int,
                                  title: String, pages: Int, printer: Printer?) {
+        if report.printedAnyway(part), let printer {
+            // Too late: the printer had already printed it all. Not called cancelled.
+            finish(ok: true, message: report.message(sheets: sheets, part: part), title: title, pages: pages, printer: printer)
+            return
+        }
         let stoppedSide: Int
         switch part {
         case .whole, .sideOne: stoppedSide = 1

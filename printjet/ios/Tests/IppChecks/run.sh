@@ -1,14 +1,15 @@
 #!/bin/sh
-# Checks the IPP messages and the raster encoders (plain swiftc, no iOS SDK needed), then, when
-# kotlinc is on PATH, writes the same pages with the Android app's Raster.kt and checks the files
-# are byte for byte the same.
+# Checks the IPP messages, Cancel print's outcomes and the raster encoders (plain swiftc, no iOS
+# SDK needed), then, when kotlinc is on PATH, writes the same pages with the Android app's
+# Raster.kt and checks the files are byte for byte the same.
 #   Tests/IppChecks/run.sh
 set -e
 cd "$(dirname "$0")/../.."
 tmp="${TMPDIR:-/tmp}/printjet-ipp-checks"
 rm -rf "$tmp" && mkdir -p "$tmp/swift" "$tmp/android"
 swiftc -O -o "$tmp/checks" Sources/PrintJet/Models.swift Sources/PrintJet/IPP/IppMessage.swift \
-  Sources/PrintJet/IPP/IppPrinterInfo.swift Sources/PrintJet/IPP/Raster.swift Tests/IppChecks/main.swift
+  Sources/PrintJet/IPP/IppPrinterInfo.swift Sources/PrintJet/IPP/Raster.swift Sources/PrintJet/IPP/StopReport.swift \
+  Tests/IppChecks/main.swift
 "$tmp/checks" "$tmp/swift"
 
 android=../app/app/src/main/java/app/printjet/Raster.kt

@@ -15,11 +15,12 @@ struct CancelPrintButton: View {
             asking = true
         } label: {
             HStack(spacing: 8) {
+                // VoiceOver reads the words only ("Cancel print", not "Close, Cancel print").
                 if state.cancelling {
-                    ProgressView()
+                    ProgressView().accessibilityHidden(true)
                     Text("Cancelling…")
                 } else {
-                    Image(systemName: "xmark")
+                    Image(systemName: "xmark").accessibilityHidden(true)
                     Text("Cancel print")
                 }
             }

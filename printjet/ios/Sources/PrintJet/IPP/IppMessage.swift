@@ -213,8 +213,19 @@ struct IppResponse {
             return raw.count == 9 ? .resolution(x: int32(0), y: int32(4), perInch: raw[8] == 3) : .other
         case IppTag.rangeOfInteger:
             return raw.count == 8 ? .range(int32(0), int32(4)) : .other
-        case 0x30, 0x35...0x36, 0x40...0x49:
-            // octetString, text/name with or without language, keyword, uri, charset, mime…
+        case 0x35...0x36:
+            // text/name with language: the language, then the text, each after a two-byte length
+            // (RFC 8010 §3.9). Read whole, a job-name or user name never matched what was sent.
+            if raw.count >= 4 {
+                let at = 2 + (Int(raw[0]) << 8 | Int(raw[1]))
+                if raw.count >= at + 2 {
+                    let end = at + 2 + (Int(raw[at]) << 8 | Int(raw[at + 1]))
+                    if raw.count >= end { return .string(String(decoding: raw[(at + 2)..<end], as: UTF8.self)) }
+                }
+            }
+            return .string(String(decoding: raw, as: UTF8.self))
+        case 0x30, 0x40...0x49:
+            // octetString, text/name without language, keyword, uri, charset, mime…
             return .string(String(decoding: raw, as: UTF8.self))
         default:
             return .other

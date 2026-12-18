@@ -403,12 +403,14 @@ extension IppResponse {
     /**
      Get-Jobs: the newest unfinished job PrintJet sent as [name] (printers may shorten names).
      A job that says it is someone else's, or has another name, is never picked; one with neither
-     a name nor an owner can't be told apart, so it isn't either.
+     a name nor an owner can't be told apart, so it isn't either. Nor is job [after] (the one
+     PrintJet sent before, which may still be printing the same document) or an older one.
      */
-    func newestJob(named name: String, user: String = "PrintJet") -> Int? {
+    func newestJob(named name: String, user: String = "PrintJet", after: Int? = nil) -> Int? {
         var best: Int?
         for job in jobs {
             guard let id = job["job-id"]?.first?.intValue else { continue }
+            if let after, id <= after { continue }
             if let state = job["job-state"]?.first?.intValue, IppJobState.isFinal(state) { continue }
             let jobName = job["job-name"]?.first?.stringValue ?? ""
             let owner = job["job-originating-user-name"]?.first?.stringValue ?? ""

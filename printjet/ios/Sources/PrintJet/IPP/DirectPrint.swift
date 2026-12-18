@@ -35,6 +35,9 @@ struct PrinterJob: Codable, Equatable {
     /// Printed on both sides by the printer: impressions are then not sheets.
     var twoSided: Bool
     var date = Date()
+    /// The job PrintJet sent to this printer before this one (it may still be printing): Get-Jobs
+    /// never takes it, or an older job, for this one.
+    var after: Int? = nil
 
     private static let key = "directJobAtPrinter"
 
@@ -157,6 +160,9 @@ final class IppCenter: ObservableObject {
     func beginJob() {
         cancelRequested = false
         percentAtCancel = nil
+        // The last job's line ("Accepted as job 12 · Printed") isn't this job's: a job cancelled
+        // before send() would show it under "Nothing was sent".
+        job = nil
     }
 
     /**
@@ -165,6 +171,7 @@ final class IppCenter: ObservableObject {
      */
     func send(_ pdf: URL, title: String, photos: Bool, options: PrintOptions, duplex: FlipEdge?,
               to printer: Printer, onPercent: @escaping (Int) -> Void) async -> SendResult {
+        let earlier = atPrinter
         watcher?.cancel()
         atPrinter = nil
         atPrinterState = nil
@@ -172,7 +179,8 @@ final class IppCenter: ObservableObject {
         sending = true
         defer { sending = false }
         job = DirectJobStatus(path: .ipp, line: "Finding the printer")
-        let outcome = await sendDirect(pdf, title: title, options: options, duplex: duplex, printer: printer, onPercent: onPercent)
+        let outcome = await sendDirect(pdf, title: title, options: options, duplex: duplex, printer: printer,
+                                       earlier: earlier, onPercent: onPercent)
         switch outcome {
         case .sent(let message):
             reports[printer.id]?.lastError = nil
@@ -197,7 +205,8 @@ final class IppCenter: ObservableObject {
         switch report.kind {
         case .nothingSent: job?.line = "Not sent"
         case .airPrint: job?.line = "With AirPrint"
-        default: job?.line = report.percentSent.map { "Stopped at \($0)%" } ?? "Stopped"
+        case .alreadyFinished: job?.line = "Sent"
+        default: job?.line = report.percentSent.flatMap { $0 < 100 ? "Stopped at \($0)%" : nil } ?? "Stopped"
         }
         job?.percent = nil
         if let state = report.jobState { job?.printerState = IppJobState.label(state) }
@@ -245,9 +254,11 @@ final class IppCenter: ObservableObject {
         abortAirPrint?()
     }
 
-    /// A request cancel() can cut short (Validate-Job, the upload).
+    /// A request cancel() can cut short (Validate-Job, the upload). Not started at all once Cancel
+    /// was tapped: a tap while the job file was being rewritten found nothing to cut.
     private func cuttable(_ work: @escaping @Sendable () async -> Result<IppClient.Reply, IppClient.Failure>)
         async -> Result<IppClient.Reply, IppClient.Failure> {
+        if cancelRequested { return .failure(.other(CancellationError())) }
         let task = Task { await work() }
         request = task
         let result = await task.value
@@ -255,8 +266,9 @@ final class IppCenter: ObservableObject {
         return result
     }
 
+    /// [earlier]: the last job PrintJet sent, which Cancel must never take for this one.
     private func sendDirect(_ pdf: URL, title: String, options: PrintOptions, duplex: FlipEdge?,
-                            printer: Printer, onPercent: @escaping (Int) -> Void) async -> Outcome {
+                            printer: Printer, earlier: PrinterJob?, onPercent: @escaping (Int) -> Void) async -> Outcome {
         let found = await refresh(printer)
         if cancelRequested { return .cancelled(StopReport(kind: .nothingSent)) }
         guard let found else {
@@ -370,7 +382,11 @@ final class IppCenter: ObservableObject {
                 }
             } else {
                 twoStep = false
-                atPrinter = PrinterJob(endpoint: endpoint, version: version, id: nil, name: name, twoSided: duplex != nil)
+                // A cut Print-Job is found with Get-Jobs by its name: the same document sent just
+                // before, maybe still printing, has it too.
+                let before = earlier?.endpoint == endpoint ? earlier?.id : nil
+                atPrinter = PrinterJob(endpoint: endpoint, version: version, id: nil, name: name, twoSided: duplex != nil,
+                                       after: before)
             }
             let operation = twoStep ? "Send-Document" : "Print-Job"
 
@@ -399,12 +415,14 @@ final class IppCenter: ObservableObject {
             job?.percent = nil
 
             if cancelRequested {
-                // Cancel came as the upload ended: a Print-Job the printer took names its job here.
-                if atPrinter?.id == nil, case let .success(reply) = result, let ipp = reply.ipp, ipp.ok,
-                   let id = ipp.int("job-id") {
-                    atPrinter?.id = id
+                var sent = percent
+                if case let .success(reply) = result, let ipp = reply.ipp, ipp.ok {
+                    // Cancel came as the upload ended: the printer has all of it, and a Print-Job
+                    // it took names its job here.
+                    sent = 100
+                    if atPrinter?.id == nil, let id = ipp.int("job-id") { atPrinter?.id = id }
                 }
-                return .cancelled(await stopAtPrinter(atPrinter, percent: percent))
+                return .cancelled(await stopAtPrinter(atPrinter, percent: sent))
             }
             switch result {
             case .failure(let f):
@@ -544,9 +562,7 @@ final class IppCenter: ObservableObject {
         }
         var report: StopReport
         if let id {
-            report = await Self.cancelJob(ref, id)
-            // Cancelled before any of the pages went out (just after Create-Job).
-            if percent == 0, report.kind == .stopped { report.kind = .nothingSent }
+            report = await Self.cancelJob(ref, id, percentSent: percent)
         } else if percent == 0 {
             report = StopReport(kind: .nothingSent)
         } else {
@@ -558,29 +574,27 @@ final class IppCenter: ObservableObject {
         return report
     }
 
-    /// Cancel-Job, then Get-Job-Attributes for how far it got. Sent from a detached task, so a
-    /// cancelled caller can't cut the request itself.
-    nonisolated private static func cancelJob(_ ref: PrinterJob, _ id: Int) async -> StopReport {
+    /// Cancel-Job, then Get-Job-Attributes for how far it got (StopReport.afterCancel says what
+    /// that means). Sent from a detached task, so a cancelled caller can't cut the request itself.
+    /// [percentSent]: how much of a cut upload went out; nil once the printer had all of it.
+    nonisolated private static func cancelJob(_ ref: PrinterJob, _ id: Int, percentSent: Int?) async -> StopReport {
         let request = IppRequest.cancelJob(ref.endpoint, jobID: id, version: ref.version).encoded
         let result = await Task.detached { await IppClient.post(request, to: ref.endpoint.httpURL, timeout: 8) }.value
-        guard case let .success(reply) = result else { return StopReport(kind: .noAnswer) }
-        guard reply.http == 200 else { return StopReport(kind: .refused("HTTP \(reply.http)")) }
-        guard let ipp = reply.ipp else { return StopReport(kind: .noAnswer) }
+        let reply: StopReport.CancelReply
+        switch result {
+        case .failure: reply = .noAnswer
+        case .success(let r):
+            if r.http != 200 {
+                reply = .http(r.http)
+            } else if let ipp = r.ipp {
+                reply = .ipp(ipp.status)
+            } else {
+                reply = .noAnswer
+            }
+        }
+        guard case .ipp = reply else { return StopReport.afterCancel(reply, state: nil, sheets: nil, percentSent: percentSent) }
         let after = await progress(ref, id)
-        if ipp.ok {
-            return StopReport(kind: .stopped, sheetsDone: after.sheets, jobState: after.state ?? 7)
-        }
-        if ipp.status == IppStatus.notPossible || ipp.status == IppStatus.notFound {
-            // Not possible: finished (or the printer can't stop it now). Not found: long gone.
-            if after.state == 7 || after.state == 8 {
-                return StopReport(kind: .stopped, sheetsDone: after.sheets, jobState: after.state)
-            }
-            if after.state == 9 || (after.state == nil && ipp.status == IppStatus.notFound) {
-                return StopReport(kind: .alreadyFinished, jobState: after.state)
-            }
-            return StopReport(kind: .notPossible, jobState: after.state)
-        }
-        return StopReport(kind: .refused(IppStatus.name(ipp.status)), jobState: after.state)
+        return StopReport.afterCancel(reply, state: after.state, sheets: after.sheets, percentSent: percentSent)
     }
 
     /// Cancels a job PrintJet gave up on, without reporting.
@@ -598,12 +612,12 @@ final class IppCenter: ObservableObject {
         return (ipp.int("job-state"), sheets)
     }
 
-    /// Get-Jobs: PrintJet's newest unfinished job named as [ref]'s.
+    /// Get-Jobs: PrintJet's newest unfinished job named as [ref]'s, newer than the job sent before it.
     nonisolated private static func findJob(_ ref: PrinterJob) async -> Int? {
         let request = IppRequest.getJobs(ref.endpoint, version: ref.version).encoded
         let result = await Task.detached { await IppClient.post(request, to: ref.endpoint.httpURL, timeout: 6) }.value
         guard case let .success(reply) = result, let ipp = reply.ipp, ipp.ok else { return nil }
-        return ipp.newestJob(named: ref.name)
+        return ipp.newestJob(named: ref.name, after: ref.after)
     }
 
     // MARK: - The job file
