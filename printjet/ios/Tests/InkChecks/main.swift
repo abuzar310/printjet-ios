@@ -219,6 +219,17 @@ expectEqual(widgetInks.map(\.name), ["Black", "Tri-colour", "Cyan", "Magenta"])
 expectEqual(widgetInks.map(\.level), [100, -3, 5, -2])
 expectEqual(widgetInks.map(\.isLow), [false, false, true, false])
 expectEqual(widgetInks.map(\.color), ["#000000", "#00FFFF#FF00FF#FFFF00", nil, nil])
+expectEqual(widgetInks.map(\.kind), [.ink, .ink, .ink, .ink])
+let laserInks = InkSupply.widgetSupplies(names: ["Black Toner", "Waste Toner Box", "Drum"], levels: [-3, 50, 80],
+                                         colors: ["#000000"], types: ["toner-cartridge", "waste-toner", "opc"], lows: [])
+expectEqual(laserInks.map(\.name), ["Black"])
+expectEqual(laserInks.map(\.kind), [.toner])
+expectEqual(InkSupply.spokenName(laserInks[0].name, kind: laserInks[0].kind), "Black toner")
+expectEqual(InkSupply.Level(raw: laserInks[0].level).spoken(laserInks[0].kind), "some toner left")
+// Snapshots saved before the widget knew toner still read: no "toner" key is ink.
+let oldInk = try! JSONDecoder().decode(PrinterSnapshot.Ink.self,
+                                       from: Data(#"{"name":"Black","level":40,"isLow":false}"#.utf8))
+expect(oldInk.toner == nil, "an older snapshot's ink has no toner flag")
 expect(InkSupply.widgetSupplies(names: [], levels: [50], colors: [], types: [], lows: []).isEmpty, "no names, no inks")
 
 // MARK: - Widget snapshot (HomeWidgets/PrinterSnapshot.swift)

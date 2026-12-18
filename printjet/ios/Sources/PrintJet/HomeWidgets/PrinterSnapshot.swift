@@ -30,6 +30,8 @@ struct PrinterSnapshot: Codable, Hashable {
         /// "#RRGGBB" from marker-colors, if the printer gave one.
         var color: String?
         var isLow: Bool
+        /// True for a laser's toner, so VoiceOver says "toner"; nil (ink) in older snapshots.
+        var toner: Bool? = nil
     }
 
     struct Job: Codable, Hashable {

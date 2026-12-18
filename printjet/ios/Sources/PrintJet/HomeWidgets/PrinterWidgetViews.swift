@@ -96,6 +96,7 @@ private struct InkSlot: View {
         // A three-colour cartridge's "#00FFFF#FF00FF#FFFF00" is three colours, as in the app.
         let colors = InkSupply.colors(ink.color, name: ink.name)
         let level = InkSupply.Level(raw: ink.level)
+        let kind: InkSupply.Kind = ink.toner == true ? .toner : .ink
         Group {
             if let percent = level.percent {
                 InkLevelBar(level: percent, colors: colors, height: 5)
@@ -104,7 +105,7 @@ private struct InkSlot: View {
             }
         }
         .accessibilityElement()
-        .accessibilityLabel("\(InkSupply.spokenName(ink.name, kind: .ink)), \(level.spoken)")
+        .accessibilityLabel("\(InkSupply.spokenName(ink.name, kind: kind)), \(level.spoken(kind))")
     }
 }
 

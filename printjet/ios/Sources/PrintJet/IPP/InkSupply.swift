@@ -192,15 +192,18 @@ enum InkSupply {
     /**
      The widget's inks, from the marker-* values as the printer sent them (each list may be
      shorter than marker-names): ink and toner only, friendly names, the level capped at 100 and
-     -2 (unknown) when missing, negative levels kept, and "low" by marker-low-levels or 10%.
+     -2 (unknown) when missing, negative levels kept, "low" by marker-low-levels or 10%, and
+     whether it is ink or toner.
      */
     static func widgetSupplies(names: [String], levels: [Int], colors: [String], types: [String],
-                               lows: [Int]) -> [(name: String, level: Int, color: String?, isLow: Bool)] {
+                               lows: [Int]) -> [(name: String, level: Int, color: String?, isLow: Bool, kind: Kind)] {
         names.indices.compactMap { i in
-            guard isInk(type: i < types.count ? types[i] : nil) else { return nil }
+            let type = i < types.count ? types[i] : nil
+            guard isInk(type: type) else { return nil }
             let level = i < levels.count ? min(levels[i], 100) : -2
             let lowMark = i < lows.count && lows[i] >= 0 ? lows[i] : 10
-            return (friendlyName(names[i]), level, i < colors.count ? colors[i] : nil, level >= 0 && level <= lowMark)
+            return (friendlyName(names[i]), level, i < colors.count ? colors[i] : nil, level >= 0 && level <= lowMark,
+                    Kind(type: type))
         }
     }
 
