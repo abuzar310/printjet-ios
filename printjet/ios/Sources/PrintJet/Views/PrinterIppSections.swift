@@ -26,7 +26,8 @@ struct PrinterIppSections: View {
                 if info.markers.isEmpty {
                     Text("The printer doesn't report its ink levels.").foregroundStyle(.secondary)
                 } else {
-                    ForEach(info.markers, id: \.self) { InkRow(marker: $0) }
+                    // By position: a printer can list two supplies alike (two "Black" at 100%).
+                    ForEach(Array(info.markers.enumerated()), id: \.offset) { InkRow(marker: $0.element) }
                     // Ink-tank printers report full tanks whatever is in them: say so, under the levels.
                     if let note = Self.inkTankNote(printer, info) {
                         Label {
@@ -91,16 +92,16 @@ private struct InkRow: View {
 
     var body: some View {
         let level = marker.supplyLevel
-        let name = InkSupply.friendlyName(marker.name)
+        let kind = InkSupply.Kind(type: marker.type)
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 8) {
                 InkDot(colors: marker.displayColors)
-                Text(name).lineLimit(1)
+                Text(InkSupply.friendlyName(marker.name)).lineLimit(1)
                 Spacer(minLength: 8)
                 if marker.isLow {
                     Text("Low").font(.caption.weight(.semibold)).foregroundStyle(.orange)
                 }
-                Text(level.text).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                Text(level.text(kind)).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
             }
             // A bar only for a real level: "Some ink left" and "Unknown" have no amount to draw.
             if let percent = level.percent {
@@ -109,7 +110,8 @@ private struct InkRow: View {
         }
         .padding(.vertical, 2)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(name) ink, \(level.spoken)\(marker.isLow ? ", low" : "")")
+        // "Black ink, 100 percent", "Black toner, some toner left", "Waste ink box, 40 percent".
+        .accessibilityLabel("\(InkSupply.spokenName(marker.name, kind: kind)), \(level.spoken(kind))\(marker.isLow ? ", low" : "")")
     }
 }
 

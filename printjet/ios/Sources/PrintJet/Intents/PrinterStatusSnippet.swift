@@ -36,7 +36,7 @@ struct PrinterStatusSnippet: View {
             }
             if let inks = status?.inks, !inks.isEmpty {
                 VStack(spacing: 8) {
-                    ForEach(inks) { InkRow(ink: $0) }
+                    ForEach(Array(inks.enumerated()), id: \.offset) { InkRow(ink: $0.element) }
                 }
                 if let note = status?.inkNote {
                     Text(note).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -62,7 +62,7 @@ private struct InkRow: View {
                 InkLevelBar(level: percent, colors: ink.displayColors)
             } else {
                 // -1, -2, -3: no amount to draw.
-                Text(level.text).font(.footnote).foregroundStyle(.secondary)
+                Text(level.text(ink.kind)).font(.footnote).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             Text(level.percent.map { "\($0)%" } ?? "")
@@ -71,8 +71,8 @@ private struct InkRow: View {
                 .frame(width: 40, alignment: .trailing)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(ink.label) ink")
-        .accessibilityValue(level.spoken + (ink.isLow ? ", low" : ""))
+        .accessibilityLabel(InkSupply.spokenName(ink.name, kind: ink.kind))
+        .accessibilityValue(level.spoken(ink.kind) + (ink.isLow ? ", low" : ""))
     }
 }
 

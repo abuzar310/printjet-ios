@@ -23,6 +23,8 @@ struct InkLevel: Hashable, Identifiable {
     var lowMark: Int?
     /// -3: the printer knows some is left, but not how much.
     var someLeft = false
+    /// Ink or toner, from marker-types: what Siri calls it.
+    var kind = InkSupply.Kind.ink
 
     var id: String { name + colors.joined() }
 
@@ -120,11 +122,9 @@ enum PrinterStatusProbe {
         default: state = .idle
         }
         // Waste-ink boxes and other supplies that aren't ink or toner are left out.
-        let inks = info.markers.filter { m in
-            guard let type = m.type else { return true }
-            return (type.contains("ink") || type.contains("toner")) && !type.hasPrefix("waste")
-        }.map { InkLevel(name: $0.name, level: $0.level, colors: $0.colors, lowMark: $0.lowLevel.flatMap { $0 > 0 ? $0 : nil },
-                         someLeft: $0.someLeft) }
+        let inks = info.markers.filter { InkSupply.isInk(type: $0.type) }
+            .map { InkLevel(name: $0.name, level: $0.level, colors: $0.colors, lowMark: $0.lowLevel.flatMap { $0 > 0 ? $0 : nil },
+                            someLeft: $0.someLeft, kind: InkSupply.Kind(type: $0.type)) }
         let note = InkSupply.inkTankNote(printer: [printer?.name, printer?.model, info.model, info.name],
                                          supplies: info.markers.map { (InkSupply.Level(percent: $0.level, someLeft: $0.someLeft), $0.type) })
         return PrinterStatus(state: state, reasons: info.reasons, inks: inks, inkNote: note)

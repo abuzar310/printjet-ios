@@ -7,7 +7,8 @@ import SwiftUI
  card and yellow on a white one, and every bar sits on a visible track.
  */
 enum InkStyle {
-    /// The hairline round very dark and very light inks (InkSupply.needsOutline).
+    /// The hairline round inks that would fade into the card (InkSupply.needsOutline). It is
+    /// 3.4:1 on the white card and 4.4:1 on the dark one, so it shows where the ink doesn't.
     static let outline = Color.primary.opacity(0.45)
     /// The empty part of a level bar.
     static let track = Color.primary.opacity(0.13)

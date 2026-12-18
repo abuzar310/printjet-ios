@@ -20,6 +20,12 @@ final class PrinterDiscovery {
     /// "name|type" -> its host name and port ("HP57D5B5.local", 631).
     private var hosts: [String: BonjourHost] = [:]
     private var hostLookups: Set<String> = []
+    /// Services whose address and host name were looked up since the last start(). Each scan
+    /// (every return to the app) looks them up again, as DHCP may have moved the printer: the
+    /// status check asks an address from last time first only while the printer still has it
+    /// (PrinterAddresses.order). The old address stays listed until the new one is known.
+    private var fresh: Set<String> = []
+    private var freshHosts: Set<String> = []
     private let onChange: ([Printer]) -> Void
     private let onScanning: (Bool) -> Void
 
@@ -31,6 +37,8 @@ final class PrinterDiscovery {
     func start() {
         stop()
         services = [:]
+        fresh = []
+        freshHosts = []
         onScanning(true)
         for type in Self.types {
             let browser = NWBrowser(for: .bonjourWithTXTRecord(type: type, domain: nil), using: NWParameters())
@@ -107,7 +115,7 @@ final class PrinterDiscovery {
     /// closing) a TCP connection to it.
     private func resolve(name: String, type: String, endpoint: NWEndpoint) {
         let key = "\(name)|\(type)"
-        guard resolved[key] == nil, !resolving.contains(key) else { return }
+        guard !fresh.contains(key), !resolving.contains(key) else { return }
         resolving.insert(key)
         let params = NWParameters.tcp
         if let ip = params.defaultProtocolStack.internetProtocol as? NWProtocolIP.Options { ip.version = .v4 }
@@ -116,11 +124,15 @@ final class PrinterDiscovery {
         let finish: (String?) -> Void = { [weak self] address in
             guard !done else { return }
             done = true
+            // The handler holds the connection: let both go.
+            connection.stateUpdateHandler = nil
             connection.cancel()
             self?.resolving.remove(key)
             if let address {
+                self?.fresh.insert(key)
+                let changed = self?.resolved[key] != address
                 self?.resolved[key] = address
-                self?.publish()
+                if changed { self?.publish() }
             }
         }
         connection.stateUpdateHandler = { state in
@@ -151,13 +163,15 @@ final class PrinterDiscovery {
     /// address that works without AirPrint's own service-name lookup.
     private func resolveHost(name: String, type: String, domain: String) {
         let key = "\(name)|\(type)"
-        guard hosts[key] == nil, hostLookups.insert(key).inserted else { return }
+        guard !freshHosts.contains(key), hostLookups.insert(key).inserted else { return }
         BonjourHostLookup.start(name: name, type: type, domain: domain.isEmpty ? "local." : domain, timeout: 8) { [weak self] found in
             guard let self else { return }
             self.hostLookups.remove(key)
             guard let found else { return }
+            self.freshHosts.insert(key)
+            let changed = self.hosts[key] != found
             self.hosts[key] = found
-            self.publish()
+            if changed { self.publish() }
         }
     }
 

@@ -93,7 +93,8 @@ private struct InkSlot: View {
     var ink: PrinterSnapshot.Ink
 
     var body: some View {
-        let colors = [ink.color ?? InkSupply.fallbackColor(name: ink.name)].compactMap { $0 }
+        // A three-colour cartridge's "#00FFFF#FF00FF#FFFF00" is three colours, as in the app.
+        let colors = InkSupply.colors(ink.color, name: ink.name)
         let level = InkSupply.Level(raw: ink.level)
         Group {
             if let percent = level.percent {
@@ -103,7 +104,7 @@ private struct InkSlot: View {
             }
         }
         .accessibilityElement()
-        .accessibilityLabel("\(ink.name) ink, \(level.spoken)")
+        .accessibilityLabel("\(InkSupply.spokenName(ink.name, kind: .ink)), \(level.spoken)")
     }
 }
 
