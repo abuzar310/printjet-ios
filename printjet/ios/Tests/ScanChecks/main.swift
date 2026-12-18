@@ -341,26 +341,31 @@ func checkClient(host: String, port: Int, defaults: UserDefaults) {
             do { return .success(try await ScannerClient(base: base, pins: pins).capabilities(timeout: 10)) }
             catch { return .failure(error as? ScanError ?? .unreachable) }
         }
+        /// "ok", or the error's case, to compare.
+        func outcome(_ result: Result<ESCL.Capabilities, ScanError>) -> String {
+            switch result {
+            case .success: return "ok"
+            case .failure(.certificateChanged): return "certificateChanged"
+            case .failure(.unreachable): return "unreachable"
+            case .failure(let error): return "\(error)"
+            }
+        }
         let first = await capabilities(server(0))
-        if case .success(let caps) = first {
-            expect(caps.makeAndModel.contains("Smart Tank"), "client: capabilities over HTTPS")
-        } else {
-            expect(false, "client: first connection to a local scanner (\(first))")
-        }
+        expect(outcome(first) == "ok", "client: first connection to a local scanner (\(first))")
+        if case .success(let caps) = first { expect(caps.makeAndModel.contains("Smart Tank"), "client: capabilities over HTTPS") }
         expect(pins.pin(host) != nil, "client: the first certificate is remembered")
-        if case .success = await capabilities(server(1)) {} else { expect(false, "client: the same certificate (another port) is trusted") }
+        let again = await capabilities(server(1))
+        expect(outcome(again) == "ok", "client: the same certificate (on another port) is trusted (\(again))")
         let other = await capabilities(server(3))
-        if case .failure(.certificateChanged(let refused)) = other {
-            expect(refused == ScanPins.key(host), "client: the refused host is named")
-        } else {
-            expect(false, "client: another certificate on the same host is refused as certificateChanged (\(other))")
-        }
+        expect(outcome(other) == "certificateChanged", "client: another certificate on the same host is refused (\(other))")
+        if case .failure(.certificateChanged(let refused)) = other { expect(refused == ScanPins.key(host), "client: the refused host is named") }
         pins.forget(host)
-        if case .success = await capabilities(server(3)) {} else { expect(false, "client: after forget, the new certificate connects") }
-        if case .failure(.certificateChanged) = await capabilities(server(2)) {} else { expect(false, "client: after forget, the old one is refused") }
-        if case .failure(.unreachable) = await capabilities(server(0, at: "127.0.0.1")) {} else {
-            expect(false, "client: a self-signed certificate off the local network is refused")
-        }
+        let renewed = await capabilities(server(3))
+        expect(outcome(renewed) == "ok", "client: after forget, the new certificate connects (\(renewed))")
+        let old = await capabilities(server(2))
+        expect(outcome(old) == "certificateChanged", "client: after forget, the old one is refused (\(old))")
+        let offNetwork = await capabilities(server(0, at: "127.0.0.1"))
+        expect(outcome(offNetwork) == "unreachable", "client: a self-signed certificate off the local network is refused (\(offNetwork))")
         expect(pins.pin("127.0.0.1") == nil, "client: nothing pinned for a host that isn't local")
         print("scanner client over HTTPS: checked against \(host)")
     }
