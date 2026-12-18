@@ -286,9 +286,13 @@ final class WebPagePDF: NSObject, WKNavigationDelegate {
       }
       if (!pick || pick.textContent.trim().length < 200) return false;
       var clone = pick.cloneNode(true);
+      // Sections a page folds away but keeps findable (Wikipedia's mobile skin) are part of the text.
+      clone.querySelectorAll('[hidden=until-found]').forEach(function(e) { e.removeAttribute('hidden'); });
       clone.querySelectorAll('nav, aside, footer, form, script, style, noscript, iframe, button, input, select, textarea, dialog, [role=navigation], [role=complementary], [role=banner], [role=tablist], [role=toolbar], .noprint, .mw-editsection, .navbox, [aria-hidden=true], [hidden], .ad, .ads, .advert, .advertisement, .sponsored, .newsletter, .related, .share, .social, .comments, ' +
-        // Wikipedia's page tabs, tools and maintenance notices (mobile and desktop skins).
-        '#p-associated-pages, .minerva__tab-container, .page-actions-menu, #mw-content-subtitle, .mw-portlet, .vector-page-toolbar, .vector-page-titlebar, .ambox, .mbox-small').forEach(function(e) { e.remove(); });
+        // Wikipedia's page tabs, tools, maintenance notices and site banners such as the fundraising
+        // appeal (mobile and desktop skins).
+        '#p-associated-pages, .minerva__tab-container, .page-actions-menu, #mw-content-subtitle, .mw-portlet, .vector-page-toolbar, .vector-page-titlebar, .ambox, .mbox-small, ' +
+        '#siteNotice, #centralNotice, .cn-fundraising').forEach(function(e) { e.remove(); });
       // Other sites' tab or link rows before the text: a list of nothing but short links ahead of the first paragraph.
       var firstP = clone.querySelector('p');
       clone.querySelectorAll('ul, ol').forEach(function(list) {
