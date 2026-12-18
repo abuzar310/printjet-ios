@@ -3,6 +3,7 @@ import SwiftUI
 /// The job's steps, the turn-over pause for two-sided by hand, then the result.
 struct JobView: View {
     @EnvironmentObject private var state: AppState
+    @ObservedObject private var ipp = IppCenter.shared
     @Environment(\.hidePrintScreen) private var hidePrintScreen
     var onChangePrinter: () -> Void
 
@@ -35,15 +36,15 @@ struct JobView: View {
 
                         Card {
                             if manual {
-                                Step(title: "Print side 1", state: stepState(0))
+                                Step(title: "Print side 1", state: stepState(0), detail: sendDetail(0))
                                 Divider().padding(.leading, 52)
                                 Step(title: "Turn the stack over", state: stepState(1))
                                 Divider().padding(.leading, 52)
-                                Step(title: "Print side 2", state: stepState(2))
+                                Step(title: "Print side 2", state: stepState(2), detail: sendDetail(2))
                             } else {
                                 Step(title: "Prepare pages", state: stepState(0))
                                 Divider().padding(.leading, 52)
-                                Step(title: "Send to \(state.selected?.name ?? "printer")", state: stepState(2))
+                                Step(title: "Send to \(state.selected?.name ?? "printer")", state: stepState(2), detail: sendDetail(2))
                             }
                         }
                         .padding(.top, 8)
@@ -166,9 +167,21 @@ struct JobView: View {
         }
     }
 
+    /// Direct IPP or AirPrint, and how far it got, under the step that is sending (or sent last).
+    private func sendDetail(_ index: Int) -> String? {
+        guard let line = ipp.job?.summary else { return nil }
+        switch state.job {
+        case .sending(let side, let of)?: return index == (of == 2 && side == 1 ? 0 : 2) ? line : nil
+        case .turnOver?: return index == 0 ? line : nil
+        case .done?: return index == 2 ? line : nil
+        default: return nil
+        }
+    }
+
     private struct Step: View {
         var title: String
         var state: StepState
+        var detail: String? = nil
 
         var body: some View {
             HStack(spacing: 14) {
@@ -182,7 +195,13 @@ struct JobView: View {
                 }
                 .font(.title3)
                 .frame(width: 24)
-                Text(title).foregroundStyle(state == .waiting ? .secondary : .primary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).foregroundStyle(state == .waiting ? .secondary : .primary)
+                    if let detail {
+                        Text(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.vertical, detail == nil ? 0 : 8)
                 Spacer()
             }
             .padding(.horizontal, 14)

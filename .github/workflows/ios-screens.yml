@@ -75,7 +75,7 @@ jobs:
           }
           xcrun simctl ui "$DEVICE" appearance light
           n=1
-          for s in home passport-tool passport-controls passport-downloads passport printers photos document pages layout sides size paper booklet turnover done share-sheet home-side2 live-activity live-activity-turnover widgets activity settings scan copy intent-check-printer web web-preview text text-preview passport-camera docscan docscan-original; do
+          for s in home passport-tool passport-controls passport-downloads passport printers photos document pages layout sides size paper booklet turnover done share-sheet home-side2 live-activity live-activity-turnover widgets activity settings scan copy intent-check-printer web web-preview text text-preview passport-camera docscan docscan-original printer-ink ipp-sending; do
             shoot "$s" "$(printf %02d $n)-$s"; n=$((n+1))
           done
           xcrun simctl ui "$DEVICE" appearance dark

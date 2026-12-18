@@ -18,7 +18,7 @@ enum DemoMode {
 
     static var initialTab: Tab {
         switch screen {
-        case "printers": .printers
+        case "printers", "printer-ink": .printers
         case "passport-tool", "passport-controls", "passport-downloads", "passport-camera": .home
         case "activity": .activity
         case "settings": .settings
@@ -82,6 +82,10 @@ enum DemoMode {
         case "booklet":
             o.layout = .booklet
             state.open(document())
+        case "ipp-sending":
+            // A job going straight to the HP over IPP, as raster.
+            state.open(document())
+            IppCenter.shared.installDemoJob()
         case "scan", "copy":
             // Three pages from the sample document, the second turned.
             let doc = document()
@@ -95,6 +99,8 @@ enum DemoMode {
             break
         }
         state.options = o
+        IppCenter.shared.installDemo(printerID: "demo-hp")
+        if screen == "ipp-sending" { state.job = .sending(side: 1, of: 1) }
         if screen == "turnover" { state.job = .turnOver(sheets: 2) }
         if screen == "done" { state.job = .done(ok: true, message: "Both sides printed on HP Smart Tank 580-590 series.") }
     }

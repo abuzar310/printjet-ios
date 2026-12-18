@@ -64,9 +64,12 @@ struct PrintersView: View {
                 }
             }
         }
-        .sheet(item: $details) { p in PrinterDetails(printer: p).presentationDetents([.medium, .large]) }
+        .sheet(item: $details) { p in
+            PrinterDetails(printer: p).presentationDetents(DemoMode.screen == "printer-ink" ? [.large] : [.medium, .large])
+        }
         .sheet(isPresented: $adding) { AddPrinterView().presentationDetents([.medium]) }
         .sensoryFeedback(.selection, trigger: state.selectedID)
+        .onAppear { if DemoMode.screen == "printer-ink" { details = state.selected } }
     }
 }
 
@@ -120,6 +123,7 @@ private struct PrinterDetails: View {
                     }
                     LabeledContent("Address", value: Self.show(state.printURL[printer.id] ?? printer.url))
                 }
+                PrinterIppSections(printer: printer)
                 Section {
                     if let tried = state.lastCheck[printer.id], !tried.isEmpty {
                         ForEach(tried, id: \.self) { check in
@@ -135,6 +139,7 @@ private struct PrinterDetails: View {
                     } else {
                         Text("Checking…").foregroundStyle(.secondary)
                     }
+                    IppAttemptRows(printer: printer)
                     Button {
                         state.checkReachable(printer, showChecking: true)
                     } label: {
@@ -143,7 +148,7 @@ private struct PrinterDetails: View {
                 } header: {
                     Text("Addresses tried")
                 } footer: {
-                    Text("PrintJet asks the printer at each address until one answers, and prints to that one. If none answers, wake the printer (press a button on it) and tap Check again.")
+                    Text("PrintJet asks the printer at each address until one answers, and prints to that one, straight over IPP where it can and with AirPrint otherwise. If none answers, wake the printer (press a button on it) and tap Check again.")
                 }
                 Section {
                     Button {

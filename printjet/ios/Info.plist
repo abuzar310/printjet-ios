@@ -18,8 +18,9 @@
     <!-- Finding printers: iOS asks once for local network access. -->
     <key>NSLocalNetworkUsageDescription</key>
     <string>PrintJet looks for printers on your Wi-Fi network.</string>
-    <!-- Plain IPP (http on port 631) to printers on the local network: "Check my printer"
-         reads status and ink levels this way. Covers local addresses only. -->
+    <!-- Plain IPP (http on port 631) to printers on the local network: jobs sent straight to
+         the printer (IPP/IppClient.swift) and "Check my printer" (status and ink levels).
+         Covers local addresses only. -->
     <key>NSAppTransportSecurity</key>
     <dict>
         <key>NSAllowsLocalNetworking</key>

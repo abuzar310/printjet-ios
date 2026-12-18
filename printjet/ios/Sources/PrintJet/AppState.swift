@@ -127,6 +127,9 @@ final class AppState: ObservableObject {
                 tried.append(AddressCheck(url: url, ok: ok, date: Date()))
                 if ok { answered = url; break }
             }
+            // AirPrint's lookup can miss a printer that answers IPP at its IP address (the
+            // Android app prints to it there): ask over IPP before calling it not responding.
+            if answered == nil, let found = await IppCenter.shared.refresh(p) { answered = found.endpoint.ippURL }
             checking.remove(p.id)
             lastCheck[p.id] = tried
             if let answered { printURL[p.id] = answered }
@@ -341,15 +344,17 @@ final class AppState: ObservableObject {
         return dir.appendingPathComponent(UUID().uuidString + ".pdf")
     }
 
+    /// Direct IPP first, then AirPrint (IPP/DirectPrint.swift).
     private func send(_ pdf: URL, title: String, photos: Bool, options: PrintOptions, duplex: FlipEdge?, printer: Printer) async -> (Bool, String) {
-        await withCheckedContinuation { done in
-            var answered = false
-            Printing.send(pdf, title: title, photos: photos, options: options, duplex: duplex, to: target(printer)) { ok, message in
-                guard !answered else { return }
-                answered = true
-                done.resume(returning: (ok, message))
-            }
+        await IppCenter.shared.send(pdf, title: title, photos: photos, options: options, duplex: duplex, to: target(printer)) { [weak self] percent in
+            self?.mirrorSending(percent)
         }
+    }
+
+    /// A direct IPP job's progress, on the Live Activity.
+    private func mirrorSending(_ percent: Int) {
+        guard let info = activityJob, case let .sending(side, of)? = job else { return }
+        PrintActivityController.update(.init(stage: .sending, side: side, sides: of, sheets: info.sheets, percent: percent))
     }
 
     /// Two-sided by hand: print the backs now that the stack is back in the tray. From the job

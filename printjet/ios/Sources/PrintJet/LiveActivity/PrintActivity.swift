@@ -24,6 +24,8 @@ struct PrintActivityAttributes: ActivityAttributes {
         var sheets: Int = 1
         /// The result, or what went wrong.
         var message: String = ""
+        /// Direct IPP: how much of the job has gone to the printer, 0-100.
+        var percent: Int? = nil
     }
 
     /// The document's name.
@@ -36,7 +38,9 @@ extension PrintActivityAttributes.ContentState {
     var headline: String {
         switch stage {
         case .preparing: return "Preparing the pages"
-        case .sending: return sides > 1 ? "Printing side \(side) of 2" : "Sending to the printer"
+        case .sending:
+            let text = sides > 1 ? "Printing side \(side) of 2" : "Sending to the printer"
+            return percent.map { "\(text) · \($0)%" } ?? text
         case .turnOver: return sheets == 1 ? "Turn the sheet over" : "Turn the stack over"
         case .done: return "Printed"
         case .failed: return "Didn't print"
@@ -67,7 +71,7 @@ extension PrintActivityAttributes.ContentState {
     var shortStatus: String {
         switch stage {
         case .preparing: return "Preparing"
-        case .sending: return sides > 1 ? "Side \(side)" : "Sending"
+        case .sending: return percent.map { "\($0)%" } ?? (sides > 1 ? "Side \(side)" : "Sending")
         case .turnOver: return "Turn over"
         case .done: return "Printed"
         case .failed: return "Failed"
