@@ -8,31 +8,29 @@ struct PrintJetApp: App {
 
     var body: some Scene {
         WindowGroup {
-            Group {
-                if let screen = DemoMode.screen, DemoMode.showsLiveActivity {
-                    LiveActivityGallery(screen: screen)
-                } else if DemoMode.showsWidgets {
-                    WidgetGallery()
-                } else if DemoMode.screen == "share-sheet" {
-                    ShareSheetDemo()
-                } else if DemoMode.screen == "intent-check-printer" {
-                    IntentSnippetGallery()
-                } else {
-                    RootView()
-                        .environmentObject(state)
-                        // "Open in PrintJet" from Files, Mail and other apps; web links and text files;
-                        // printjet://photos and the like from the widgets (WidgetLinks.swift).
-                        .onOpenURL { url in
-                            if let destination = WidgetDestination(url: url) {
-                                destination.open(state)
-                            } else {
-                                WebText.shared.handle(url, state: state)
-                            }
+            if let screen = DemoMode.screen, DemoMode.showsLiveActivity {
+                LiveActivityGallery(screen: screen).appTheme()
+            } else if DemoMode.showsWidgets {
+                WidgetGallery()
+            } else if DemoMode.screen == "share-sheet" {
+                ShareSheetDemo()
+            } else if DemoMode.screen == "intent-check-printer" {
+                IntentSnippetGallery()
+            } else {
+                RootView()
+                    .environmentObject(state)
+                    // Settings → Appearance: light or dark and the accent, everywhere (Theme/).
+                    .appTheme()
+                    // "Open in PrintJet" from Files, Mail and other apps; web links and text files;
+                    // printjet://photos and the like from the widgets (WidgetLinks.swift).
+                    .onOpenURL { url in
+                        if let destination = WidgetDestination(url: url) {
+                            destination.open(state)
+                        } else {
+                            WebText.shared.handle(url, state: state)
                         }
-                }
+                    }
             }
-            // Settings → Appearance: light or dark and the accent, everywhere (Theme/).
-            .appTheme()
         }
     }
 }
