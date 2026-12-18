@@ -263,9 +263,10 @@ private struct SheetPager: View {
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
             // Six tenths of the visible height: about 440 pt on a 6.9-inch iPhone, 370 on a 6.1-inch.
-            // With the page strip under it a little less, so both fit on the first screen.
+            // With the page strip under it four tenths, so the whole strip fits above the footer on
+            // the first screen, even with three summary lines and a two-line footer.
             .containerRelativeFrame(.vertical) { height, _ in
-                compact ? min(max(height * 0.46, 280), 560) : min(max(height * 0.6, 320), 640)
+                compact ? min(max(height * 0.4, 220), 520) : min(max(height * 0.6, 320), 640)
             }
             .background(Color(uiColor: .tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay {
@@ -344,9 +345,10 @@ enum Summary {
 
     @MainActor
     static func pages(_ o: PrintOptions, doc: PrintDocument, state: AppState) -> String {
+        let noun = doc.isPhotos ? "photo" : "page"
         var s: String
         switch o.pageSet {
-        case .all: s = doc.pageCount == 1 ? "1 page" : "All \(doc.pageCount) pages"
+        case .all: s = doc.pageCount == 1 ? "1 \(noun)" : "All \(doc.pageCount) \(noun)s"
         case .odd, .even: s = o.pageSet.label
         case .selected: s = "\(state.selectedPages.filter { $0 < doc.pageCount }.count) of \(doc.pageCount) selected"
         case .range: s = o.range.isEmpty ? "Range" : "Pages \(o.range)"

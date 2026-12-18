@@ -106,24 +106,32 @@ struct PageStrip: View {
                     }
                 }
                 .padding(.horizontal, 14)
-                .padding(.vertical, 10)
+                .padding(.top, 8)
+                .padding(.bottom, 6)
             }
             .scrollIndicators(.hidden)
 
-            HStack(spacing: 20) {
-                Button("Select all") { state.printAllPages(); taps += 1 }
-                    .disabled(printing.count == total)
-                Button("None") { state.tickPages([]); taps += 1 }
-                    .disabled(printing.isEmpty)
-                Spacer(minLength: 0)
+            // Side by side, or one under the other at the largest text sizes.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 20) { selectButtons(printing: printing, total: total) }
+                VStack(alignment: .leading, spacing: 10) { selectButtons(printing: printing, total: total) }
             }
             .font(.subheadline)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 14)
             .padding(.bottom, 12)
         }
         .tint(.brand)
         .animation(.snappy(duration: 0.2), value: printing.count)
         .sensoryFeedback(.selection, trigger: taps)
+    }
+
+    @ViewBuilder
+    private func selectButtons(printing: Set<Int>, total: Int) -> some View {
+        Button("Select all") { state.printAllPages(); taps += 1 }
+            .disabled(printing.count == total)
+        Button("None") { state.tickPages([]); taps += 1 }
+            .disabled(printing.isEmpty)
     }
 }
 
@@ -168,17 +176,23 @@ struct AllPagesSheet: View {
                 .font(.headline)
                 .contentTransition(.numericText())
                 .frame(maxWidth: .infinity, alignment: .leading)
-            HStack(spacing: 10) {
-                Button("Select all") { state.printAllPages(); taps += 1 }
-                    .disabled(printing.count == total)
-                Button("None") { state.tickPages([]); taps += 1 }
-                    .disabled(printing.isEmpty)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { selectButtons(printing: printing, total: total) }
+                VStack(alignment: .leading, spacing: 10) { selectButtons(printing: printing, total: total) }
             }
             .secondaryActionStyle()
         }
         .animation(.snappy(duration: 0.2), value: printing.count)
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
+    }
+
+    @ViewBuilder
+    private func selectButtons(printing: Set<Int>, total: Int) -> some View {
+        Button("Select all") { state.printAllPages(); taps += 1 }
+            .disabled(printing.count == total)
+        Button("None") { state.tickPages([]); taps += 1 }
+            .disabled(printing.isEmpty)
     }
 }
 
@@ -219,7 +233,7 @@ struct PageTile: View {
     var toggle: () -> Void
 
     /// Height of a page in the strip, in points.
-    static let stripHeight: CGFloat = 84
+    static let stripHeight: CGFloat = 76
 
     var body: some View {
         Button(action: toggle) {
@@ -290,7 +304,21 @@ private struct Tick: View {
 private struct PageImage: View {
     var doc: PrintDocument
     var index: Int
-    @State private var image: UIImage?
+    @State private var drawn: Drawn?
+
+    /// A thumbnail and the page it shows, so a page of another document (one opened while the
+    /// print screen stayed up) is never shown in this place.
+    private struct Drawn {
+        var doc: ObjectIdentifier
+        var index: Int
+        var image: UIImage
+    }
+
+    private struct Key: Equatable {
+        var doc: ObjectIdentifier
+        var version: Int
+        var index: Int
+    }
 
     /// One size for the strip and the grid, so each page is drawn once: 160 pt tall, or less for
     /// a wide page so it stays within 200 pt across.
@@ -300,23 +328,25 @@ private struct PageImage: View {
         return min(160, (200 * s.height / s.width).rounded())
     }
 
-    private struct Key: Equatable {
-        var doc: ObjectIdentifier
-        var version: Int
-        var index: Int
-    }
-
     var body: some View {
         let h = height
+        let id = ObjectIdentifier(doc)
+        let mine = drawn.flatMap { $0.doc == id && $0.index == index ? $0.image : nil }
         ZStack {
             Color.white
-            if let shown = image ?? doc.cachedThumbnail(index, height: h) {
+            if let shown = mine ?? doc.cachedThumbnail(index, height: h) {
                 Image(uiImage: shown).resizable().interpolation(.medium)
             }
         }
-        .task(id: Key(doc: ObjectIdentifier(doc), version: doc.version, index: index)) {
-            if let hit = doc.cachedThumbnail(index, height: h) { image = hit; return }
-            if let drawn = await doc.thumbnail(index, height: h) { image = drawn }
+        .task(id: Key(doc: id, version: doc.version, index: index)) {
+            let image: UIImage?
+            if let hit = doc.cachedThumbnail(index, height: h) { image = hit } else { image = await doc.thumbnail(index, height: h) }
+            // Not kept once the page has scrolled away (the drawing finishes even so, into the cache).
+            guard let image, !Task.isCancelled else { return }
+            drawn = Drawn(doc: id, index: index, image: image)
         }
+        // Lazy stacks can keep a page's state after it scrolls away: only the document's cache
+        // (about 32 MB) holds thumbnails then, so hundreds of pages don't pile up.
+        .onDisappear { drawn = nil }
     }
 }
