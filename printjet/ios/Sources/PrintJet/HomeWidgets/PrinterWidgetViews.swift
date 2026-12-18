@@ -115,7 +115,7 @@ struct QuickLinks: View {
         (.photos, "photo.on.rectangle", "Photos"),
         (.documents, "doc", "Docs"),
         (.scan, "doc.viewfinder", "Scan"),
-        (.testPage, "slider.horizontal.3", "Test page"),
+        (.testPage, "printer.dotmatrix", "Test page"),
     ]
 
     var body: some View {
@@ -186,17 +186,44 @@ struct PrinterRectangularView: View {
     var snapshot: PrinterSnapshot
 
     var body: some View {
+        // A long printer name takes a second line so its model number shows. Most names need it
+        // at this width, so the detail (a low ink, the job) then joins the status line rather
+        // than going: "Ready · Magenta ink low".
+        ViewThatFits(in: .vertical) {
+            lines(detailOwnLine: true)
+            lines(detailOwnLine: false)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        // VoiceOver hears the same phrases whichever layout fits, not the "·" of the joined line.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([snapshot.printer, snapshot.statusLabel, snapshot.detail].compactMap { $0 }.joined(separator: ", "))
+    }
+
+    private func lines(detailOwnLine: Bool) -> some View {
         VStack(alignment: .leading, spacing: 1) {
-            Label(snapshot.printer, systemImage: snapshot.symbol)
-                .font(.headline)
-                .widgetAccentable()
-                .lineLimit(1)
-            Text(snapshot.statusLabel).font(.subheadline).lineLimit(1)
-            if let detail = snapshot.detail {
-                Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: snapshot.symbol).accessibilityHidden(true)
+                Text(snapshot.printer).lineLimit(2).minimumScaleFactor(0.8)
+            }
+            .font(.headline)
+            .widgetAccentable()
+            if detailOwnLine {
+                Text(snapshot.statusLabel).font(.subheadline).lineLimit(1)
+                if let detail = snapshot.detail {
+                    Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+            } else {
+                statusAndDetail.lineLimit(1)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The status, then the detail in the detail line's smaller grey type.
+    private var statusAndDetail: Text {
+        let status = Text(snapshot.statusLabel).font(.subheadline)
+        guard let detail = snapshot.detail else { return status }
+        return status + Text(" · " + detail).font(.caption).foregroundStyle(.secondary)
     }
 }
 

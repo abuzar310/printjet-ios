@@ -54,9 +54,14 @@ final class PassportCameraModel: ObservableObject {
                                        frame: preset.frame)
             demo = (image, fit)
             status = .demo
-            hint = .ready
-            aligned = true
-            countdown = 2
+            // The live check, run on the sample face where the fit puts it in the frame.
+            let f = DemoMode.portraitFace, size = preset.frame
+            func x(_ v: CGFloat) -> CGFloat { (v * fit.scale + fit.offX) / size.width }
+            func y(_ v: CGFloat) -> CGFloat { (v * fit.scale + fit.offY) / size.height }
+            let face = CameraFace(eyeX: x(f.eyeX), eyeY: y(f.eyeY), leftEyeY: y(f.lY), rightEyeY: y(f.rY), chinY: y(f.chinY), yaw: 0, pitch: 0)
+            hint = CameraAlignment.hint(CameraReading(face: face, faces: 1, dark: false), preset: preset, steady: true)
+            aligned = hint == .ready
+            countdown = aligned ? 2 : nil
         } else {
             demo = nil
         }

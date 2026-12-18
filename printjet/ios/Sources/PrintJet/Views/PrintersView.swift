@@ -82,7 +82,7 @@ struct PrinterRow: View {
         HStack(spacing: 14) {
             IconBadge(symbol: "printer", size: 40)
             VStack(alignment: .leading, spacing: 2) {
-                Text(printer.name).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                Text(printer.name).lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
                 Text(printer.subtitle.nilIfEmpty ?? printer.capabilities.nilIfEmpty ?? "On this network")
                     .font(.footnote).foregroundStyle(.secondary).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
             }

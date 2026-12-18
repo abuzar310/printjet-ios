@@ -156,12 +156,15 @@ enum PassportEngine {
         }
     }
 
-    /// The photo check's measurements, taken on the frame as shown.
-    static func stats(_ image: UIImage, fit: PhotoFit, frame: CGSize, color: PassportColor) -> PhotoStats? {
+    /// The photo check's measurements, taken on the frame as shown, leaving the head out of the
+    /// wall's sample once the face has been found.
+    static func stats(_ image: UIImage, fit: PhotoFit, frame: CGSize, color: PassportColor, face: FaceMarks?) -> PhotoStats? {
         let size = CGSize(width: frame.width.rounded(), height: frame.height.rounded())
         guard let cg = composite(image, fit: fit, frame: frame, color: color, size: size).cgImage,
               let d = straightRGBA(cg) else { return nil }
-        return PhotoStats.measure(rgba: d, w: cg.width, h: cg.height)
+        // The composite is drawn at the frame's size, so frame pixels are its pixels.
+        let head = face.map { PhotoStats.headArea(face: $0, fit: fit) }
+        return PhotoStats.measure(rgba: d, w: cg.width, h: cg.height, head: head)
     }
 
     /// "Download print sheet" (composeSheet()): the photos on white, each with a dark 2.5 px

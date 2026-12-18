@@ -21,6 +21,7 @@ struct WidgetGallery: View {
                         tile(.sampleStopped, .systemSmall)
                     }
                     tile(.samplePrinting, .systemMedium)
+                    tile(.sampleNone, .systemSmall)
 
                     caption("Lock Screen")
                     VStack(alignment: .leading, spacing: 10) {
@@ -28,7 +29,9 @@ struct WidgetGallery: View {
                             .font(.subheadline.weight(.semibold))
                         HStack(spacing: 10) {
                             PrinterCircularView(snapshot: .sample).frame(width: 76, height: 76)
+                            // AccessoryWidgetBackground draws only on the Lock Screen: a stand-in disc.
                             PrinterCircularView(snapshot: .sampleStopped).frame(width: 76, height: 76)
+                                .background(Circle().fill(.white.opacity(0.16)))
                             PrinterRectangularView(snapshot: .samplePrinting).frame(width: 172, height: 76)
                         }
                     }
@@ -36,8 +39,6 @@ struct WidgetGallery: View {
                     .padding(14)
                     .background(Color(red: 0.12, green: 0.16, blue: 0.27), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
                     .environment(\.colorScheme, .dark)
-
-                    tile(.sampleNone, .systemSmall)
                 }
                 .padding(.horizontal, 24)
                 .padding(.vertical, 12)

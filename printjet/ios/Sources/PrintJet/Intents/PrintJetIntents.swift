@@ -205,7 +205,7 @@ struct PrintJetShortcuts: AppShortcutsProvider {
             "Print a test page with \(.applicationName)",
             "Print a test page in \(.applicationName)",
             "\(.applicationName) test page",
-        ], shortTitle: "Test page", systemImageName: "slider.horizontal.3")
+        ], shortTitle: "Test page", systemImageName: "printer.dotmatrix")
         AppShortcut(intent: MakePassportPhotoIntent(), phrases: [
             "Make a passport photo with \(.applicationName)",
             "Make a passport photo in \(.applicationName)",

@@ -176,9 +176,12 @@ PRESETS.forEach((preset, n) => {
 for (const expr of ["'passport-'+preset.id+'-'+preset.w+'x'+preset.h+'.jpg'", '"passport-sheet-cutmarks-" + label.replace(/[^a-z0-9]/gi, "") + ".jpg"', "preset.label.replace(/[^a-z0-9]+/gi,'_').replace(/^_+|_+$/g,'')"])
   same('name expression still in SnapForge: ' + expr, true, blk.includes(expr) || enh.includes(expr));
 
-// ---- frame fit: fitImage + syncZoom, and autoFit with a stand-in face model
+// ---- frame fit: fitImage + syncZoom, and autoFit with a stand-in face model. The port puts the
+// eyes where a real head between the guides has them (PassportPreset.eyeLine) and measures the head
+// with eyes to chin at 0.48 of it, not 0.55; main.swift gives the port the same head SnapForge's model
+// sees, and SnapForge gets the port's eye line here, so everything else is still compared.
 cases.fit.forEach((c, n) => {
-  const preset = PRESETS.find(p => p.id === c.preset);
+  const preset = Object.assign({}, PRESETS.find(p => p.id === c.preset), { eye: sw.sheets.find(s => s.id === c.preset).eye });
   const frame = new Function('preset', 'PREVIEW_H', 'var pw, ph;' + fn(blk, 'cell') + 'var p=cell(); ph=PREVIEW_H; pw=Math.round(PREVIEW_H*p.w/p.h); return [pw, ph];')(preset, SHEET.PREVIEW_H);
   const sync = (v) => ({ then(f) { const r = f(v); return r && r.then ? r : sync(r); }, catch() { return this; } });
   const preds = [{ topLeft: [0, 0], bottomRight: [10, c.cy], landmarks: [[c.ex, c.ey], [c.ex, c.ey]] }];
@@ -196,7 +199,7 @@ cases.checks.forEach((c, n) => {
   const preset = PRESETS.find(p => p.id === c.preset);
   const frame = [Math.round(SHEET.PREVIEW_H * (preset.printW || preset.w) / (preset.printH || preset.h)), SHEET.PREVIEW_H];
   const list = { innerHTML: '' };
-  const lastFace = c.face && { eyeX: c.face[0], eyeY: c.face[1], rY: c.face[2], lY: c.face[3], headPx: Math.max(1, (c.face[1] + c.face[4] * 0.55 - c.face[1]) / 0.55) };
+  const lastFace = c.face && { eyeX: c.face[0], eyeY: c.face[1], rY: c.face[2], lY: c.face[3], headPx: Math.max(1, (c.face[1] + c.face[4] * 0.48 - c.face[1]) / 0.48) };  // as main.swift builds it
   new Function('$', 'img', 'lastFace', 'scale', 'offX', 'ph', 'pw', 'preset', 'removed', '_stats', fn(blk, '_row') + fn(blk, 'runCheck') + 'runCheck();')(
     () => list, {}, lastFace, c.scale, c.offX, frame[1], frame[0], preset, c.removed, () => ({ bgStd: c.stats[0], faceLum: c.stats[1] }));
   const rows = [];

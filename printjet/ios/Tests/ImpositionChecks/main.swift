@@ -161,7 +161,8 @@ do {
     expect(PassportPreset.all[3].dims == "413 × 531 px · 300 DPI", "EU dims line (no print size given)")
     expect(india.frame == CGSize(width: 358, height: 460), "editor frame 460 px tall: \(india.frame)")
     let sq = PassportPreset.all.first { $0.id == "sq" }!
-    expect(india.eyeLine == 0.40 && us.eyeLine == 0.38 && sq.eyeLine == 0.42, "eye lines 0.40 / 0.38 / default 0.42")
+    expect(abs(india.eyeLine - 0.50775) < 1e-9 && us.eyeLine == 0.38 && abs(sq.eyeLine - 0.499) < 1e-9,
+           "eye lines: India and the default where the guides put the eyes, USA's own rule: \(india.eyeLine) \(us.eyeLine) \(sq.eyeLine)")
     expect(sq.headFraction == 0.70 && sq.headLow == 0.60 && sq.headHigh == 0.80, "defaults: head 0.70, passes 0.60-0.80")
     // Each office's head rule (chin to crown, mm of the photo height): the target and everything the
     // check passes fall inside it, and the eye line sits where the guides put the eyes.
@@ -173,16 +174,21 @@ do {
         expect(p.headLow >= r.lo - 0.005 && p.headHigh <= r.hi + 0.005 && (p.headLow...p.headHigh).contains(p.headFraction),
                "\(p.id): head \(p.headFraction), passes \(p.headLow)-\(p.headHigh), rule \(r.lo)-\(r.hi)")
     }
-    for id in ["eu", "au", "ca", "cn", "jp"] {
-        let p = PassportPreset.all.first { $0.id == id }!
-        expect(abs(p.eyeLine - (p.crownLine + p.headFraction * 0.45)) < 1e-9, "\(id): eye line on the guides")
+    // A real head (eyes to chin 0.48 of it) fits all three lines, inside the frame, in every preset.
+    for p in PassportPreset.all {
+        expect(abs(p.eyeLine - (p.crownLine + p.headFraction * 0.52)) < 1e-9 && abs(p.chinLine - (p.eyeLine + p.headFraction * 0.48)) < 1e-9,
+               "\(p.id): eye line on the guides")
+        expect(p.crownLine > 0.04 && p.chinLine < 0.96, "\(p.id): crown \(p.crownLine) and chin \(p.chinLine) inside the photo")
     }
+    // The USA: eyes 1 1/8 to 1 3/8 in from the bottom of the 2 in photo.
+    expect((1 - us.eyeLine) * 2 >= 1.125 && (1 - us.eyeLine) * 2 <= 1.375, "USA eye height \((1 - us.eyeLine) * 2) in")
     expect(abs(india.crownLine - 0.07875) < 1e-12 && abs(india.chinLine - 0.90375) < 1e-12, "India crown and chin guides")
     expect(PassportColor.all.map(\.hex) == ["#ffffff", "#f2f2f2", "#d7e6f5", "#c9d6e8", "#bfc4c9"], "the five background colours")
 
     // The 4 × 6 in sheet: upright or sideways, whichever fits more (the first on a tie).
     let inPlan = SheetPlan.best(cell: india.cell)
-    expect(inPlan == SheetPlan(w: 1800, h: 1200, cols: 4, rows: 2, count: 8) && inPlan.sizeText == "6×4 in", "India: 8 photos on a 6×4 in sheet")
+    expect(inPlan == SheetPlan(w: 1800, h: 1200, cols: 4, rows: 2, count: 8) && inPlan.sizeText == "6×4 in" && inPlan.paperText == "4×6 in",
+           "India: 8 photos on a 6×4 in sheet, 4×6 in paper")
     expect(SheetPlan.best(cell: us.cell) == SheetPlan(w: 1200, h: 1800, cols: 2, rows: 3, count: 6), "USA: 6, upright on the tie")
     expect(SheetPlan.best(cell: ca.cell).count == 4, "Canada: 4")
     let (inSheet, _) = SheetLayout.printSheet(cell: india.cell)
@@ -203,12 +209,15 @@ do {
     let z = start.zoomed(to: 0.5, about: anchor)
     expect(abs((anchor.x - start.offX) / start.scale - (anchor.x - z.offX) / z.scale) < 1e-9, "zoom keeps the anchor still")
 
-    // Auto-fit: eyes on the eye line, head (eyes to chin / 0.55) at the preset's share, centred.
-    let face = FaceMarks(eyeX: 510, eyeY: 400, rY: 400, lY: 400, chinY: 620)
-    expect(abs(face.headPx - 400) < 1e-9, "head from eyes to chin / 0.55")
+    // Auto-fit: eyes on the eye line, head (eyes to chin / 0.48) at the preset's share, centred.
+    let face = FaceMarks(eyeX: 510, eyeY: 400, rY: 400, lY: 400, chinY: 592)
+    expect(abs(face.headPx - 400) < 1e-9, "head from eyes to chin / 0.48")
     let fit = PhotoFit.autoFit(face: face, preset: india, image: img, frame: frame)
     expect(abs(face.headPx * fit.scale / frame.height - 0.825) < 1e-9, "head fills 82.5% of an India photo")
-    expect(abs(face.eyeY * fit.scale + fit.offY - 0.40 * frame.height) < 1e-9, "eyes on the green line")
+    expect(abs(face.eyeY * fit.scale + fit.offY - india.eyeLine * frame.height) < 1e-9, "eyes on the green line")
+    let crownAt = (face.chinY - face.headPx) * fit.scale + fit.offY, chinAt = face.chinY * fit.scale + fit.offY
+    expect(abs(crownAt - india.crownLine * frame.height) < 1e-9 && abs(chinAt - india.chinLine * frame.height) < 1e-9,
+           "crown and chin on their guides: \(crownAt) \(chinAt)")
     expect(abs(face.eyeX * fit.scale + fit.offX - frame.width / 2) < 1e-9, "face centred")
     let tiny = PhotoFit.autoFit(face: FaceMarks(eyeX: 500, eyeY: 500, rY: 500, lY: 500, chinY: 501), preset: india, image: img, frame: frame)
     expect(tiny.scale == 1.074, "auto-fit stays inside the zoom range")
@@ -220,16 +229,52 @@ do {
            && rows.allSatisfy { $0.state == .ok }, "a fitted photo: \(rows.map(\.label))")
     expect(PhotoCheck.rows(face: nil, fit: fit, preset: india, frame: frame, removed: true, stats: plain).map(\.label) == ["Background is plain", "Lighting looks good"],
            "before Auto-fit: only background and lighting")
-    let tilted = FaceMarks(eyeX: 510, eyeY: 400, rY: 380, lY: 420, chinY: 620)
+    let tilted = FaceMarks(eyeX: 510, eyeY: 400, rY: 380, lY: 420, chinY: 592)
     rows = PhotoCheck.rows(face: tilted, fit: start, preset: india, frame: frame, removed: false, stats: PhotoStats(bgStd: 30, faceLum: 80))
     expect(rows[0] == CheckRow(state: .bad, label: "Head too small", tip: "tap Auto-fit"), "small head: \(rows[0])")
     expect(rows[1] == CheckRow(state: .bad, label: "Head is tilted", tip: "straighten the photo"), "tilt 0.1: \(rows[1])")
     expect(rows[3] == CheckRow(state: .warn, label: "Background a bit busy", tip: "a plain wall is best"), "busy wall: \(rows[3])")
     expect(rows[4] == CheckRow(state: .warn, label: "Photo looks a little dark"), "dark: \(rows[4])")
+    // The wall's sample leaves the head out: dark hair across the top strip of a plain wall.
+    var wall = [UInt8](repeating: 0, count: 358 * 460 * 4)
+    for i in stride(from: 0, to: wall.count, by: 4) { wall[i] = 234; wall[i + 1] = 237; wall[i + 2] = 241; wall[i + 3] = 255 }
+    let head = PhotoStats.headArea(face: face, fit: fit)
+    for y in 0..<Int(head.maxY) { for x in Int(head.minX)..<Int(head.maxX) where x >= 0 && x < 358 && y < 460 {
+        let i = (y * 358 + x) * 4; wall[i] = 44; wall[i + 1] = 32; wall[i + 2] = 27 } }
+    expect(head.minY <= 0 && head.minX > 18 && head.maxX < 340, "head area \(head) covers the top, not the side strips")
+    expect((PhotoStats.measure(rgba: wall, w: 358, h: 460)?.bgStd ?? 0) > 42, "SnapForge's sample counts the hair as wall")
+    let judged = PhotoStats.measure(rgba: wall, w: 358, h: 460, head: head)
+    expect(judged?.bgStd.map { $0 < 1 } == true, "without the head the wall is plain: \(String(describing: judged))")
+    expect(PhotoStats.measure(rgba: wall, w: 358, h: 460, head: CGRect(x: -10, y: -10, width: 400, height: 500))?.bgStd == nil,
+           "no wall to see, no verdict")
+    expect(PhotoCheck.rows(face: face, fit: fit, preset: india, frame: frame, removed: false, stats: PhotoStats(bgStd: nil, faceLum: 150)).map(\.label)
+           == ["Head size looks right", "Eyes are level", "Face is centred", "Lighting looks good"], "no background row without a verdict")
+
     var nudged = fit
     nudged.scale *= 0.95   // 78.4%: within 8 points of 80%
     expect(PhotoCheck.rows(face: face, fit: nudged, preset: india, frame: frame, removed: true, stats: nil)[0]
            == CheckRow(state: .warn, label: "Head size a little small", tip: "Auto-fit nudges it"), "a little small")
+
+    // The guided camera: ready only with the head on the guides and inside the frame.
+    func reading(_ p: PassportPreset, eye: Double, head: Double, x: CGFloat = 0.5) -> CameraReading {
+        let e = CGFloat(eye), chin = CGFloat(eye + head * 0.48)
+        return CameraReading(face: CameraFace(eyeX: x, eyeY: e, leftEyeY: e, rightEyeY: e, chinY: chin, yaw: 0, pitch: 0), faces: 1, dark: false)
+    }
+    for p in PassportPreset.all {
+        expect(CameraAlignment.hint(reading(p, eye: p.eyeLine, head: p.headFraction), preset: p, steady: true) == .ready, "\(p.id): a face on the guides is ready")
+        expect(CameraAlignment.hint(reading(p, eye: p.eyeLine + 0.03, head: p.headFraction - 0.03), preset: p, steady: true) == .ready,
+               "\(p.id): a little low and small is still ready")
+        expect(CameraAlignment.hint(reading(p, eye: p.eyeLine, head: p.headFraction), preset: p, steady: false) == .holdStill, "\(p.id): moving")
+    }
+    // 0.6.0's demo: eyes on the old 0.40 line, the head 0.88 of the frame: the hair ran off the top.
+    let cut = reading(india, eye: 0.40, head: 0.88)
+    expect(cut.face!.crownY < 0 && CameraAlignment.hint(cut, preset: india, steady: true) == .centre, "India: head cut off at the top is not ready")
+    // Eyes inside the eye line's slack but the chin far above its line.
+    let high = reading(india, eye: india.eyeLine - 0.055, head: 0.80)
+    expect(abs(high.face!.chinY - CGFloat(india.chinLine)) > CameraAlignment.chinLineSlack && CameraAlignment.hint(high, preset: india, steady: true) == .centre,
+           "India: chin well above the chin line is not ready")
+    expect(CameraAlignment.hint(reading(india, eye: india.eyeLine, head: 0.70), preset: india, steady: true) == .closer, "India: small head, move closer")
+    expect(CameraAlignment.hint(reading(india, eye: india.eyeLine, head: 0.95), preset: india, steady: true) == .back, "India: big head, move back")
 
     // Lighting: brightness and contrast, then a highlight pull (worked by hand from applyLighting()).
     var px: [UInt8] = [100, 150, 200, 255, 0, 0, 0, 7]

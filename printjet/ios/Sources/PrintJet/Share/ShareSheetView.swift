@@ -77,10 +77,20 @@ struct ShareSheetView: View {
                     }
                     Divider().padding(.leading, 52)
                     row("doc", "Paper") {
-                        Picker("Paper", selection: $job.options.paper) {
-                            ForEach(Paper.allCases) { Text($0.label).tag($0) }
+                        // A menu with a plain label: a menu-style Picker adds a trailing inset, so
+                        // its value stopped short of the stepper and the Colour control above and below.
+                        Menu {
+                            Picker("Paper", selection: $job.options.paper) {
+                                ForEach(Paper.allCases) { Text($0.label).tag($0) }
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(job.options.paper.label)
+                                Image(systemName: "chevron.up.chevron.down").imageScale(.small)
+                            }
                         }
-                        .labelsHidden()
+                        .accessibilityLabel("Paper")
+                        .accessibilityValue(job.options.paper.label)
                     }
                     Divider().padding(.leading, 52)
                     row("paintpalette", "Colour") {

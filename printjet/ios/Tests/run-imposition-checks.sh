@@ -3,5 +3,5 @@
 set -e
 cd "$(dirname "$0")/.."
 out="${TMPDIR:-/tmp}/printjet-imposition-checks"
-swiftc -o "$out" Sources/PrintJet/Models.swift Sources/PrintJet/Imposition.swift Sources/PrintJet/Passport/PassportModel.swift Tests/ImpositionChecks/main.swift
+swiftc -o "$out" Sources/PrintJet/Models.swift Sources/PrintJet/Imposition.swift Sources/PrintJet/Passport/PassportModel.swift Sources/PrintJet/Passport/Camera/CameraAlignment.swift Tests/ImpositionChecks/main.swift
 "$out"

@@ -39,10 +39,10 @@ struct HomeView: View {
                             ActionTile(symbol: "text.alignleft", title: "Text", subtitle: "Type or paste")
                         }
                         Button { passport = true } label: {
-                            ActionTile(symbol: "person.crop.square", title: "Passport photo", subtitle: "Passport and visa photos")
+                            ActionTile(symbol: "person.crop.square", title: "Passport photo", subtitle: "ID and visa photos")
                         }
                         Button { state.openTestPage() } label: {
-                            ActionTile(symbol: "slider.horizontal.3", title: "Test page", subtitle: "Check print quality")
+                            ActionTile(symbol: "printer.dotmatrix", title: "Test page", subtitle: "Check print quality")
                         }
                     }
                     .buttonStyle(.plain)
@@ -56,7 +56,7 @@ struct HomeView: View {
                             ActionTile(symbol: "doc.on.doc", title: "Copy", subtitle: "Scan and print")
                         }
                         Button { scanning = true } label: {
-                            ActionTile(symbol: "doc.viewfinder", title: "Scan document", subtitle: "With the iPhone camera")
+                            ActionTile(symbol: "doc.viewfinder", title: "Scan document", subtitle: "With the camera")
                         }
                     }
                     .buttonStyle(.plain)
@@ -216,7 +216,7 @@ struct PrinterCard: View {
                 IconBadge(symbol: "printer", size: 48)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(state.selected?.name ?? (state.scanning ? "Looking for printers" : "No printer selected"))
-                        .font(.headline).lineLimit(stacked ? 3 : 1)
+                        .font(.headline).lineLimit(stacked ? 3 : 2)
                     Text(state.selected?.subtitle.nilIfEmpty
                          ?? (state.selected == nil ? "Same Wi-Fi as this iPhone" : "On this network"))
                         .font(.footnote).foregroundStyle(.secondary).lineLimit(stacked ? 3 : 1)

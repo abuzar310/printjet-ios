@@ -178,7 +178,8 @@ struct DocScanView: View {
                 .font(.body.weight(.medium))
                 .frame(width: 44, height: 44)
         }
-        .foregroundStyle(role == .destructive ? Color.red : Color.brand)
+        // A tint, not a foreground style, so a disabled arrow dims like any other button.
+        .tint(role == .destructive ? Color.red : Color.brand)
         .disabled(disabled)
         .accessibilityLabel(title)
     }
@@ -190,13 +191,10 @@ struct DocScanView: View {
                     ForEach(Array(session.pages.enumerated()), id: \.element.id) { i, page in
                         Button { withAnimation { current = page.id } } label: {
                             VStack(spacing: 4) {
-                                ScanPageImage(page: page, filter: session.filter, maxPixels: 240, shadow: false)
+                                // Rounded and outlined on the page itself, which is narrower than the box.
+                                ScanPageImage(page: page, filter: session.filter, maxPixels: 240, shadow: false,
+                                              outline: page.id == current ? (color: Color.brand, width: 2) : (color: Color(uiColor: .separator), width: 1))
                                     .frame(width: 52, height: 68)
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                            .strokeBorder(page.id == current ? Color.brand : Color.secondary.opacity(0.25),
-                                                          lineWidth: page.id == current ? 2 : 1)
-                                    )
                                 Text("\(i + 1)").font(.caption2.weight(.semibold)).monospacedDigit()
                                     .foregroundStyle(page.id == current ? Color.brand : Color.secondary)
                             }
@@ -322,14 +320,19 @@ struct ScanPageImage: View {
     var filter: ScanFilter
     var maxPixels: Int
     var shadow: Bool
+    /// A thumbnail's rounded corners and border, drawn on the page.
+    var outline: (color: Color, width: CGFloat)? = nil
     @State private var image: UIImage?
 
     var body: some View {
         ZStack {
             if let image {
+                let shape = RoundedRectangle(cornerRadius: outline == nil ? 0 : 4, style: .continuous)
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFit()
+                    .clipShape(shape)
+                    .overlay { if let outline { shape.strokeBorder(outline.color, lineWidth: outline.width) } }
                     .shadow(color: .black.opacity(shadow ? 0.18 : 0), radius: 8, y: 2)
             } else {
                 ProgressView()

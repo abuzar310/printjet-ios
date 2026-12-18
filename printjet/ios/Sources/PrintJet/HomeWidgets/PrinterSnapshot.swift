@@ -99,14 +99,15 @@ struct PrinterSnapshot: Codable, Hashable {
 }
 
 extension PrinterSnapshot {
-    /// The widget gallery and Xcode previews.
+    /// The widget gallery and Xcode previews: the demo printer, with the ink its Ink section
+    /// shows in screenshot mode (IppCenter.installDemo).
     static let sample = PrinterSnapshot(
-        printer: "HP Smart Tank 580-590", status: .ready,
+        printer: "HP Smart Tank 580-590 series", status: .ready,
         inks: [
             Ink(name: "Black", level: 72, color: "#000000", isLow: false),
-            Ink(name: "Cyan", level: 54, color: "#00FFFF", isLow: false),
-            Ink(name: "Magenta", level: 61, color: "#FF00FF", isLow: false),
-            Ink(name: "Yellow", level: 14, color: "#FFFF00", isLow: true),
+            Ink(name: "Cyan", level: 45, color: "#00FFFF", isLow: false),
+            Ink(name: "Magenta", level: 8, color: "#FF00FF", isLow: true),
+            Ink(name: "Yellow", level: 63, color: "#FFFF00", isLow: false),
         ],
         job: Job(name: "Boarding pass", active: false, ok: true, finished: Date().addingTimeInterval(-600)),
         updated: Date())
