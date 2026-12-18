@@ -47,8 +47,13 @@ enum DemoMode {
         o.paper = .a4
 
         switch screen {
-        case "photos":
+        case "photos", "photos-none":
             state.open(PrintDocument.images([photo(.sunset), photo(.hills), photo(.city)]))
+            // Every photo unticked in the strip: nothing prints, Print is off and the footer says why.
+            if screen == "photos-none" {
+                o.pageSet = .selected
+                state.selectedPages = []
+            }
         case "passport", "size":
             // The sheet "Print sheet" opens: the sample fitted for India, on SnapForge's 4 × 6 in sheet.
             o.imageSize = .s4x6

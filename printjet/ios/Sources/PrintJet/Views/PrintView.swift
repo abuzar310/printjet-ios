@@ -271,7 +271,7 @@ private struct SheetPager: View {
             .background(Color(uiColor: .tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay {
                 if faces.isEmpty {
-                    Text("No pages selected").font(.subheadline).foregroundStyle(.secondary)
+                    Text(doc.isPhotos ? "No photos selected" : "No pages selected").font(.subheadline).foregroundStyle(.secondary)
                 }
             }
 
