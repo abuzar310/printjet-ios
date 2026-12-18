@@ -184,16 +184,17 @@ struct PrinterRectangularView: View {
     var snapshot: PrinterSnapshot
 
     var body: some View {
-        // A long printer name takes a second line so its model number shows; the detail line
-        // then gives way.
+        // A long printer name takes a second line so its model number shows. Most names need it
+        // at this width, so the detail (a low ink, the job) then joins the status line rather
+        // than going: "Ready · Magenta ink low".
         ViewThatFits(in: .vertical) {
-            lines(showDetail: true)
-            lines(showDetail: false)
+            lines(detailOwnLine: true)
+            lines(detailOwnLine: false)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func lines(showDetail: Bool) -> some View {
+    private func lines(detailOwnLine: Bool) -> some View {
         VStack(alignment: .leading, spacing: 1) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Image(systemName: snapshot.symbol).accessibilityHidden(true)
@@ -201,12 +202,23 @@ struct PrinterRectangularView: View {
             }
             .font(.headline)
             .widgetAccentable()
-            Text(snapshot.statusLabel).font(.subheadline).lineLimit(1)
-            if showDetail, let detail = snapshot.detail {
-                Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            if detailOwnLine {
+                Text(snapshot.statusLabel).font(.subheadline).lineLimit(1)
+                if let detail = snapshot.detail {
+                    Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+            } else {
+                statusAndDetail.lineLimit(1)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The status, then the detail in the detail line's smaller grey type.
+    private var statusAndDetail: Text {
+        let status = Text(snapshot.statusLabel).font(.subheadline)
+        guard let detail = snapshot.detail else { return status }
+        return status + Text(" · " + detail).font(.caption).foregroundStyle(.secondary)
     }
 }
 
