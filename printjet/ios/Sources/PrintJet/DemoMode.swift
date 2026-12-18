@@ -392,31 +392,27 @@ struct LiveActivityGallery: View {
     }
 }
 
-/// Shows [content] at its own size, scaled down if it doesn't fit.
+/// Shows [content] at its own size, scaled down if it doesn't fit. Measured with
+/// onGeometryChange: the preference-based version never scaled, so the gallery's Done section
+/// fell off the bottom of the screenshot.
 private struct FitToScreen<Content: View>: View {
     @ViewBuilder var content: Content
     @State private var natural = CGSize.zero
+    @State private var room = CGSize.zero
+
+    private var scale: CGFloat {
+        guard natural.width > 0, natural.height > 0, room.height > 0 else { return 1 }
+        return min(1, room.height / natural.height, room.width / natural.width)
+    }
 
     var body: some View {
-        GeometryReader { geo in
-            let scale = natural.height > 0
-                ? min(1, geo.size.height / natural.height, geo.size.width / max(natural.width, 1))
-                : 1
-            content
-                .fixedSize()
-                .background(GeometryReader { inner in
-                    Color.clear.preference(key: NaturalSize.self, value: inner.size)
-                })
-                .scaleEffect(scale, anchor: .top)
-                .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
-        }
-        .onPreferenceChange(NaturalSize.self) { size in
-            MainActor.assumeIsolated { natural = size }
-        }
+        Color.clear
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { room = $0 }
+            .overlay(alignment: .top) {
+                content
+                    .fixedSize()
+                    .onGeometryChange(for: CGSize.self) { $0.size } action: { natural = $0 }
+                    .scaleEffect(scale, anchor: .top)
+            }
     }
-}
-
-private struct NaturalSize: PreferenceKey {
-    static let defaultValue = CGSize.zero
-    static func reduce(value: inout CGSize, nextValue: () -> CGSize) { value = nextValue() }
 }
