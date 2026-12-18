@@ -13,9 +13,19 @@ enum InkSupply {
     /// "cyan ink" -> "Cyan", "Black Cartridge" -> "Black", "Tri-color ink" -> "Tri-colour",
     /// "PGBK" -> "Pigment black". Anything else keeps its words, with a capital first letter.
     static func friendlyName(_ raw: String) -> String {
-        var words = raw.split(whereSeparator: { $0.isWhitespace || $0 == "_" }).map(String.init)
+        var trimmed = raw.trimmingCharacters(in: .whitespaces)
+        // Brother's "Black(BK)" and "Cyan Toner (C)": the code in brackets repeats the name.
+        if let code = trimmed.range(of: #"\s*\([A-Za-z]{1,5}\)$"#, options: .regularExpression), code.lowerBound > trimmed.startIndex {
+            trimmed.removeSubrange(code)
+        }
+        var words = trimmed.split(whereSeparator: { $0.isWhitespace || $0 == "_" }).map(String.init)
         guard !words.isEmpty else { return "Ink" }
         if let known = abbreviations[words.joined(separator: " ").lowercased()] { return known }
+        // "waste ink" is a box, not an ink: keep all its words.
+        if words.contains(where: { $0.lowercased().hasPrefix("waste") }) {
+            let name = words.joined(separator: " ")
+            return name.prefix(1).uppercased() + name.dropFirst()
+        }
         // Words that only say what kind of supply it is: "black ink cartridge" is "Black".
         while words.count > 1, let last = words.last, supplyWords.contains(last.lowercased()) {
             words.removeLast()

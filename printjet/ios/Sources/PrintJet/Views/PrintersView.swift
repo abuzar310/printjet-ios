@@ -123,6 +123,7 @@ private struct PrinterDetails: View {
                             LabeledContent("Accepts", value: printer.formats.map(Self.shortFormat).joined(separator: ", "))
                         }
                         LabeledContent("Address", value: Self.show(state.printURL[printer.id] ?? printer.url))
+                            .id(Self.lastDetailRow)
                     }
                     PrinterIppSections(printer: printer)
                     PrinterAddressSection(printer: printer)
@@ -143,11 +144,12 @@ private struct PrinterDetails: View {
                         }
                     }
                 }
-                // Screenshot mode: the printer-ink screens show the ink and the addresses.
+                // Screenshot mode: the printer-ink screens start at the Ink section, with the
+                // address above it and the addresses tried below.
                 .task {
                     guard DemoMode.screen == "printer-ink" else { return }
                     try? await Task.sleep(for: .milliseconds(800))
-                    proxy.scrollTo(PrinterIppSections.inkAnchor, anchor: .top)
+                    proxy.scrollTo(Self.lastDetailRow, anchor: .top)
                 }
             }
             .navigationTitle(printer.name)
@@ -156,6 +158,8 @@ private struct PrinterDetails: View {
             .onAppear { state.checkReachable(printer) }
         }
     }
+
+    private static let lastDetailRow = "address"
 
     static func show(_ url: URL) -> String { url.absoluteString.removingPercentEncoding ?? url.absoluteString }
 

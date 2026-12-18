@@ -5,9 +5,6 @@ struct PrinterIppSections: View {
     @ObservedObject private var ipp = IppCenter.shared
     var printer: Printer
 
-    /// Scrolled to in screenshot mode, so the printer-ink screens show the ink.
-    static let inkAnchor = "ink"
-
     /// The ink-tank note for these levels, when the printer is one whose tanks always read full.
     static func inkTankNote(_ printer: Printer, _ info: IppPrinterInfo) -> String? {
         InkSupply.inkTankNote(printer: [printer.name, printer.model, info.model, info.name],
@@ -18,7 +15,7 @@ struct PrinterIppSections: View {
         let report = PrinterInkDemo.report(for: printer) ?? ipp.reports[printer.id]
         if let info = report?.info {
             Section {
-                if let s = info.stateLabel { LabeledContent("Printer says", value: s).id(Self.inkAnchor) }
+                if let s = info.stateLabel { LabeledContent("Printer says", value: s) }
                 ForEach(info.reasonLabels, id: \.self) { reason in
                     Label(reason, systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.orange)

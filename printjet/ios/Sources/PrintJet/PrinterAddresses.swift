@@ -58,8 +58,11 @@ enum PrinterAddresses {
         var asked = Set<String>()
         while let url = order(addresses(), first: first).first(where: { !asked.contains($0.absoluteString) }) {
             asked.insert(url.absoluteString)
+            let started = Date()
             let (ok, timedOut) = await contact(url, timeout: timeout)
-            let why: String? = ok ? nil : timedOut ? "no answer in \(Int(timeout)) s" : "AirPrint couldn't connect"
+            // How long AirPrint took to say no tells a lookup that failed at once from a slow one.
+            let seconds = String(format: "%.1f", Date().timeIntervalSince(started))
+            let why: String? = ok ? nil : timedOut ? "no answer in \(Int(timeout)) s" : "AirPrint gave up after \(seconds) s"
             tried.append(AddressCheck(url: url, ok: ok, date: Date(), detail: why))
             if ok {
                 for other in order(addresses(), first: first) where !asked.contains(other.absoluteString) {

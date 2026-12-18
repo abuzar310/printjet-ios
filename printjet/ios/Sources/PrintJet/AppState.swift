@@ -110,34 +110,30 @@ final class AppState: ObservableObject {
     }
 
     /**
-     Asks the printer whether it is there, at each of its addresses in turn until one answers;
-     jobs then go to that address. The one that answered last time goes first, and each gets a
-     few seconds (PrinterAddresses.swift). While the chosen printer doesn't answer, it is asked
-     again every 15 seconds. [showChecking] shows "Checking…" meanwhile, for a check the user
-     asked for.
+     Asks the printer whether it is there, at each of its addresses in turn until one answers
+     (the one that answered last time first, a few seconds each: PrinterAddresses.swift);
+     jobs then go to that address. While the chosen printer doesn't answer, it is asked again
+     every 15 seconds. [showChecking] shows "Checking…" meanwhile, for a check the user asked for.
      */
     func checkReachable(_ p: Printer? = nil, showChecking: Bool = false) {
         guard let p = p ?? selected, !checking.contains(p.id) else { return }
-        if DemoMode.isOn { lastCheck[p.id] = PrinterAddresses.demo(p); return }
+        if DemoMode.isOn { lastCheck[p.id] = PrinterAddresses.demo(p); printURL[p.id] = lastCheck[p.id]?.first(where: \.ok)?.url; return }
         checking.insert(p.id)
         if showChecking { reachable[p.id] = nil }
         Task { @MainActor in
             // The printer as discovery knows it now: its host name and IP arrive after its name.
             let current = { [weak self] in self?.printers.first { $0.id == p.id } ?? p }
-            let result = await PrinterAddresses.check(first: printURL[p.id] ?? PrinterAddresses.remembered(p.id),
-                                                      addresses: { current().allURLs })
+            let result = await PrinterAddresses.check(first: printURL[p.id] ?? PrinterAddresses.remembered(p.id), addresses: { current().allURLs })
+            let tried = result.tried
             var answered = result.answered
             // AirPrint's lookup can miss a printer that answers IPP at its IP address (the
             // Android app prints to it there): ask over IPP before calling it not responding.
             if answered == nil, let found = await IppCenter.shared.refresh(current()) { answered = found.endpoint.ippURL }
             checking.remove(p.id)
-            lastCheck[p.id] = result.tried
-            if let answered {
-                printURL[p.id] = answered
-                PrinterAddresses.remember(answered, for: p.id)
-            }
+            lastCheck[p.id] = tried
+            if let answered { printURL[p.id] = answered; PrinterAddresses.remember(answered, for: p.id) }
             reachable[p.id] = answered != nil
-            NSLog("PrintJet: %@ %@", p.name, result.tried.map { "\($0.url.absoluteString) \(PrinterAddresses.outcome($0))" }.joined(separator: ", "))
+            NSLog("PrintJet: %@ %@", p.name, tried.map { "\($0.url.absoluteString) \(PrinterAddresses.outcome($0))" }.joined(separator: ", "))
             scheduleRetry()
         }
     }
