@@ -23,7 +23,8 @@ ip=$(ifconfig 2>/dev/null | awk '/inet /{print $2}' | grep -E '^(10|192\.168|172
 if [ -n "$ip" ] && command -v openssl >/dev/null 2>&1; then
   work=$(mktemp -d)
   pids=""
-  trap '{ kill $pids; wait $pids; } 2>/dev/null; rm -rf "$work"' EXIT
+  # wait answers 143 for a killed server; without || : set -e would make that the script's status.
+  trap '{ kill $pids; wait $pids; } 2>/dev/null || :; rm -rf "$work"' EXIT
   mkdir -p "$work/www/eSCL"
   cp Tests/ScanChecks/samples/hp-smarttank-flatbed-capabilities.xml "$work/www/eSCL/ScannerCapabilities"
   for n in a b; do
