@@ -1,8 +1,9 @@
 import SwiftUI
 
 /**
- "Cancel print", for the job screen and Home's side 2 card: asks first ("Cancel this print?"),
- then stops the job (AppState.cancelJob). Shows "Cancelling…" while the printer is asked.
+ "Cancel print", for the job screen and Home's side 2 card: asks first ("Cancel this print?",
+ Keep printing / Cancel print), then stops the job (AppState.cancelJob). Shows "Cancelling…"
+ while the printer is asked.
  */
 struct CancelPrintButton: View {
     @EnvironmentObject private var state: AppState
@@ -28,11 +29,13 @@ struct CancelPrintButton: View {
         .tint(.red)
         .disabled(state.cancelling)
         .sensoryFeedback(.selection, trigger: asking) { _, now in now }
-        .confirmationDialog("Cancel this print?", isPresented: $asking, titleVisibility: .visible) {
+        // An alert, not a confirmation dialog: iOS 26 shows those as a popover without the
+        // Keep printing button.
+        .alert("Cancel this print?", isPresented: $asking) {
+            Button("Keep printing", role: .cancel) {}
             Button("Cancel print", role: .destructive) {
                 Task { await state.cancelJob() }
             }
-            Button("Keep printing", role: .cancel) {}
         } message: {
             Text(note)
         }

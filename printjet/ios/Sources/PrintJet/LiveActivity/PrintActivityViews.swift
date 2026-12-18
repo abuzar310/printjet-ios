@@ -178,15 +178,19 @@ struct PrintActivityLockScreen: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 0)
+            }
+            // Cancel sits beside the detail, so the headline and the job's name keep the width.
+            HStack(spacing: 12) {
+                Text(state.detail(stale: stale))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(state.stage == .cancelled ? 3 : 2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 if state.canCancel {
                     PrintActivityCancelButton()
                 }
             }
-            Text(state.detail(stale: stale))
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .lineLimit(state.stage == .cancelled ? 3 : 2)
-                .fixedSize(horizontal: false, vertical: true)
             if state.stage == .turnOver {
                 PrintActivityButtons()
             } else {

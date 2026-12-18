@@ -503,8 +503,18 @@ final class AppState: ObservableObject {
                 save(history, "history")
             }
         case nil:
-            // Launched by the Live Activity's Cancel after iOS closed PrintJet mid-job.
-            _ = await IppCenter.shared.cancelAtPrinter()
+            // Launched by the Live Activity's Cancel after iOS closed PrintJet mid-job: the direct
+            // job the last run left at the printer is cancelled, and a side 2 it kept is dropped
+            // (the relaunch had turned its activity into "Turn the stack over").
+            cancelling = true
+            let report = await IppCenter.shared.cancelAtPrinter()
+            cancelling = false
+            guard job == nil, let pending = pendingBacks else { return }
+            pendingBacks = nil
+            let message = report?.message(sheets: pending.sheets, part: .sideOne) ?? StopReport.sideTwoDropped
+            PrintActivityController.finish(.init(stage: .cancelled, side: 1, sides: 2, sheets: pending.sheets,
+                                                 message: message), keep: 5 * 60)
+            activityJob = nil
         default:
             return
         }

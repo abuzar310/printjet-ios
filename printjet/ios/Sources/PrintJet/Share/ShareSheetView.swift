@@ -24,9 +24,9 @@ struct ShareSheetView: View {
         .tint(.brand)
         .sensoryFeedback(.success, trigger: isSent)
         .sensoryFeedback(.warning, trigger: isCancelled) { _, now in now }
-        .confirmationDialog("Cancel this print?", isPresented: $confirmCancel, titleVisibility: .visible) {
-            Button("Cancel print", role: .destructive) { job.cancelPrint() }
+        .alert("Cancel this print?", isPresented: $confirmCancel) {
             Button("Keep printing", role: .cancel) {}
+            Button("Cancel print", role: .destructive) { job.cancelPrint() }
         } message: {
             Text("If AirPrint already has the job, iOS won't let PrintJet stop it.")
         }
