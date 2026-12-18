@@ -41,10 +41,6 @@ jobs:
           brew install xcodegen
           ./make-xcode-project.sh
 
-      - name: Scan (eSCL) checks
-        working-directory: printjet/ios
-        run: ./Tests/run-scan-checks.sh
-
       - name: Ink checks
         working-directory: printjet/ios
         run: ./Tests/run-ink-checks.sh
@@ -52,6 +48,10 @@ jobs:
       - name: Address checks
         working-directory: printjet/ios
         run: ./Tests/run-address-checks.sh
+
+      - name: Scan (eSCL) checks
+        working-directory: printjet/ios
+        run: ./Tests/run-scan-checks.sh
 
       - name: Build for iPhone
         working-directory: printjet/ios

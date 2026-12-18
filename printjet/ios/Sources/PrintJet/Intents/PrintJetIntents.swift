@@ -175,9 +175,9 @@ struct CheckPrinterIntent: AppIntent {
         case .idle, .answering: parts.append(status.problems.isEmpty ? "\(name) is ready." : "\(name) needs attention.")
         }
         if !status.problems.isEmpty { parts.append(status.problems.joined(separator: ". ") + ".") }
-        let known = status.inks.filter { $0.level != nil }
-        if !known.isEmpty {
-            parts.append("Ink: " + known.map { "\($0.label.lowercased()) \($0.level!)%" }.joined(separator: ", ") + ".")
+        // Every ink, an unmeasured one too: "tri-colour some ink left".
+        if !status.inks.isEmpty {
+            parts.append("Ink: " + status.inks.map { "\($0.label.lowercased()) \($0.supplyLevel.text.lowercased())" }.joined(separator: ", ") + ".")
         } else if status.state == .answering {
             parts.append("It didn't report its ink levels.")
         }

@@ -122,9 +122,10 @@ enum PrinterProbe {
         let levels = (printer["marker-levels"] ?? []).compactMap(\.int)
         let colors = (printer["marker-colors"] ?? []).compactMap(\.string)
         let lows = (printer["marker-low-levels"] ?? []).compactMap(\.int)
-        for (i, name) in names.enumerated() where i < levels.count && (0...100).contains(levels[i]) {
-            // Negative levels mean "unknown" or "some left" (RFC 3805); those aren't shown.
-            let low = i < lows.count ? levels[i] <= lows[i] : levels[i] <= 10
+        for (i, name) in names.enumerated() where i < levels.count && levels[i] <= 100 {
+            // Negative levels mean "unknown" or "some left" (RFC 3805): kept, and drawn without
+            // an amount (InkUnknownBar) rather than left out.
+            let low = levels[i] >= 0 && (i < lows.count ? levels[i] <= lows[i] : levels[i] <= 10)
             snap.inks.append(.init(name: inkName(name), level: levels[i], color: i < colors.count ? colors[i] : nil, isLow: low))
         }
 

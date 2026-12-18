@@ -65,7 +65,7 @@ private struct InkRow: View {
                 Text(level.text).font(.footnote).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Text(level.percent.map { "\($0)%" } ?? "–")
+            Text(level.percent.map { "\($0)%" } ?? "")
                 .font(.footnote.monospacedDigit())
                 .foregroundStyle(ink.isLow ? Color.orange : Color.secondary)
                 .frame(width: 40, alignment: .trailing)
@@ -83,7 +83,12 @@ struct IntentSnippetGallery: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 Text("Check my printer").font(.title2.weight(.bold)).padding(.top, 24)
-                sample(name: "HP Smart Tank 580-590 series", status: Self.smartTank)
+                sample(name: "HP Smart Tank 580-590 series", status: PrinterStatus(state: .idle, inks: [
+                    InkLevel(name: "Black ink", level: 72, colors: ["#000000"]),
+                    InkLevel(name: "Cyan ink", level: 45, colors: ["#00FFFF"]),
+                    InkLevel(name: "Magenta ink", level: 58, colors: ["#FF00FF"]),
+                    InkLevel(name: "Yellow ink", level: 8, colors: ["#FFFF00"], lowMark: 10),
+                ]))
                 sample(name: "HP DeskJet 2700 series", status: PrinterStatus(state: .stopped, reasons: ["media-empty-error"], inks: [
                     InkLevel(name: "Black Cartridge", level: 30, colors: ["#000000"]),
                     InkLevel(name: "Tri-color Cartridge", level: nil, colors: ["#00FFFF", "#FF00FF", "#FFFF00"], someLeft: true),
@@ -95,18 +100,6 @@ struct IntentSnippetGallery: View {
         .background(Color.page)
         .tint(.brand)
     }
-
-    /// The owner's ink-tank HP: every tank "full", in the printer's own words.
-    private static let smartTank: PrinterStatus = {
-        let inks = [
-            InkLevel(name: "cyan ink", level: 100, colors: ["#00FFFF"]),
-            InkLevel(name: "magenta ink", level: 100, colors: ["#FF00FF"]),
-            InkLevel(name: "yellow ink", level: 100, colors: ["#FFFF00"]),
-            InkLevel(name: "black ink", level: 100, colors: ["#000000"]),
-        ]
-        let note = InkSupply.inkTankNote(printer: ["HP Smart Tank 580-590 series"], supplies: inks.map { ($0.supplyLevel, "ink") })
-        return PrinterStatus(state: .idle, inks: inks, inkNote: note)
-    }()
 
     private func sample(name: String, status: PrinterStatus) -> some View {
         VStack(alignment: .leading, spacing: 8) {

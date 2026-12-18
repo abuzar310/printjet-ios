@@ -77,18 +77,33 @@ struct PrinterStatusBlock: View {
 }
 
 /// One thin bar per ink, filled to its level in the ink's own colour, black with a hairline so
-/// it shows on a dark widget (InkLevelBar, Views/InkViews.swift, as in the app).
+/// it shows on a dark widget (InkLevelBar, Views/InkViews.swift, as in the app). An ink the
+/// printer can't measure gets its dot on a dashed track (InkUnknownBar) instead.
 struct InkBars: View {
     var inks: [PrinterSnapshot.Ink]
 
     var body: some View {
         HStack(spacing: 4) {
-            ForEach(Array(inks.prefix(6).enumerated()), id: \.offset) { _, ink in
-                InkLevelBar(level: ink.level, colors: [ink.color ?? InkSupply.fallbackColor(name: ink.name)].compactMap { $0 }, height: 5)
-                    .accessibilityElement()
-                    .accessibilityLabel("\(ink.name) \(ink.level) percent")
+            ForEach(Array(inks.prefix(6).enumerated()), id: \.offset) { _, ink in InkSlot(ink: ink) }
+        }
+    }
+}
+
+private struct InkSlot: View {
+    var ink: PrinterSnapshot.Ink
+
+    var body: some View {
+        let colors = [ink.color ?? InkSupply.fallbackColor(name: ink.name)].compactMap { $0 }
+        let level = InkSupply.Level(raw: ink.level)
+        Group {
+            if let percent = level.percent {
+                InkLevelBar(level: percent, colors: colors, height: 5)
+            } else {
+                InkUnknownBar(colors: colors, height: 5)
             }
         }
+        .accessibilityElement()
+        .accessibilityLabel("\(ink.name) ink, \(level.spoken)")
     }
 }
 

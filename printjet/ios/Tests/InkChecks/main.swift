@@ -137,5 +137,23 @@ expect(InkSupply.rgb("#00FF0") == nil && InkSupply.rgb("00FF00") == nil && InkSu
 expect(abs((InkSupply.luminance("#FFFFFF") ?? 0) - 1) < 0.0001, "white is 1")
 expect(InkSupply.luminance("#000000") == 0, "black is 0")
 
+// MARK: - Widget snapshot (HomeWidgets/PrinterSnapshot.swift)
+
+// Inks without a level stay in the widget's snapshot, but the Lock Screen gauge only takes a
+// measured one.
+let mixed = PrinterSnapshot(printer: "HP DeskJet 2700 series", status: .ready, inks: [
+    .init(name: "Black", level: 72, color: "#000000", isLow: false),
+    .init(name: "Tri-colour", level: -3, color: nil, isLow: false),
+    .init(name: "Cyan", level: -2, color: "#00FFFF", isLow: false),
+], updated: Date())
+expectEqual(mixed.lowestInk?.name, "Black")
+let unmeasured = PrinterSnapshot(printer: "Canon G3010", status: .ready, inks: [
+    .init(name: "Black", level: -3, color: "#000000", isLow: false),
+], updated: Date())
+expect(unmeasured.lowestInk == nil, "no gauge for an ink without a level")
+expect(PrinterSnapshot.sampleStopped.inks.contains { InkSupply.Level(raw: $0.level) == .someLeft },
+       "the widget gallery shows an unmeasured ink")
+expect(!PrinterSnapshot.sampleStopped.inks.contains { $0.level < 0 && $0.isLow }, "an unmeasured ink isn't low")
+
 print("ink checks: \(checks - failures)/\(checks) passed")
 exit(failures == 0 ? 0 : 1)

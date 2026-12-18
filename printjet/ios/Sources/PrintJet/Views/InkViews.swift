@@ -76,3 +76,18 @@ struct InkLevelBar: View {
         .frame(height: height)
     }
 }
+
+/// An ink the printer can't measure (RFC 3805's -1, -2, -3) where there is no room to say so in
+/// words (the widget): its colour as a dot, then a dashed track, so it doesn't read as empty.
+struct InkUnknownBar: View {
+    var colors: [String]
+    var height: CGFloat = 8
+
+    var body: some View {
+        HStack(spacing: 2) {
+            InkDot(colors: colors, size: height)
+            Capsule().strokeBorder(InkStyle.outline, style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
+        }
+        .frame(height: height)
+    }
+}
