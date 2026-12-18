@@ -189,31 +189,35 @@ private struct AccentChooser: View {
 
 /// Equal columns, as many as fit the width (each as wide as the widest item), spread across it;
 /// the items go on as many rows as they need. Its size depends only on the width it is offered.
-private struct SwatchRows: Layout {
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+/// (SwiftUI.Layout: PrintJet has its own Layout, the pages-per-sheet setting.)
+private struct SwatchRows: SwiftUI.Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: LayoutSubviews, cache: inout ()) -> CGSize {
         let item = itemSize(subviews)
-        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? item.width * CGFloat(subviews.count)
+        var width = item.width * CGFloat(subviews.count)
+        if let offered = proposal.width, offered.isFinite { width = offered }
         let columns = columnCount(width: width, item: item, count: subviews.count)
         let rows = (subviews.count + columns - 1) / columns
         return CGSize(width: width, height: item.height * CGFloat(rows))
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: LayoutSubviews, cache: inout ()) {
         let item = itemSize(subviews)
         let columns = columnCount(width: bounds.width, item: item, count: subviews.count)
         let cell = bounds.width / CGFloat(columns)
         for (i, view) in subviews.enumerated() {
-            let center = CGPoint(x: bounds.minX + cell * (CGFloat(i % columns) + 0.5),
-                                 y: bounds.minY + item.height * (CGFloat(i / columns) + 0.5))
-            view.place(at: center, anchor: .center, proposal: ProposedViewSize(item))
+            let column = CGFloat(i % columns), row = CGFloat(i / columns)
+            let center = CGPoint(x: bounds.minX + cell * (column + 0.5), y: bounds.minY + item.height * (row + 0.5))
+            view.place(at: center, anchor: UnitPoint.center, proposal: ProposedViewSize(item))
         }
     }
 
-    private func itemSize(_ subviews: Subviews) -> CGSize {
-        subviews.reduce(CGSize.zero) { size, view in
-            let s = view.sizeThatFits(.unspecified)
-            return CGSize(width: max(size.width, s.width), height: max(size.height, s.height))
+    private func itemSize(_ subviews: LayoutSubviews) -> CGSize {
+        var size = CGSize.zero
+        for view in subviews {
+            let fit = view.sizeThatFits(ProposedViewSize.unspecified)
+            size = CGSize(width: max(size.width, fit.width), height: max(size.height, fit.height))
         }
+        return size
     }
 
     private func columnCount(width: CGFloat, item: CGSize, count: Int) -> Int {
