@@ -78,7 +78,9 @@
             </array>
         </dict>
     </array>
-    <!-- printjet://web?url=<link> and printjet://text?text=<text> (Shortcuts, other apps). -->
+    <!-- printjet://web?url=<link> and printjet://text?text=<text> (Shortcuts, other apps), and
+         printjet://photos, documents, scan, testpage from the Home Screen widget
+         (Sources/PrintJet/HomeWidgets/WidgetLinks.swift). -->
     <key>CFBundleURLTypes</key>
     <array>
         <dict>

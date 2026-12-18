@@ -99,6 +99,9 @@ enum DemoMode {
         if screen == "done" { state.job = .done(ok: true, message: "Both sides printed on HP Smart Tank 580-590 series.") }
     }
 
+    /// The widgets screen draws the Home and Lock Screen widgets instead of the app (WidgetGallery).
+    static var showsWidgets: Bool { screen == "widgets" }
+
     /// The scan screen to open from Home: `-PJScreen scan` or `copy`.
     static var scanMode: ScanMode? { screen.flatMap(ScanMode.init(rawValue:)) }
 

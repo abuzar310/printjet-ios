@@ -391,6 +391,8 @@ final class AppState: ObservableObject {
         history = Array(history.prefix(30))
         save(history, "history")
         checkReachable(printer)
+        // The Printer widget asks the printer again and shows this job.
+        WidgetReload.all()
     }
 
     /// Adds another file's pages to the open job.

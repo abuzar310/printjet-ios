@@ -122,7 +122,8 @@ struct HomeView: View {
         }
         .sheet(isPresented: $showHelp) { OtherAppsHelp() }
         .photosPicker(isPresented: $pickingPhotos, selection: $photoItems, maxSelectionCount: 20, matching: .images)
-        .intentRoutes(photos: $pickingPhotos, passport: $passport, scan: $scanning)
+        .intentRoutes(photos: $pickingPhotos, passport: $passport, scan: $scanning, documents: $importing,
+                      printerScan: Binding(get: { scanMode == .scan }, set: { scanMode = $0 ? .scan : nil }))
     }
 }
 

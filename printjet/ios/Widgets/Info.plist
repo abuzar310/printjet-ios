@@ -22,6 +22,15 @@
     <string>$(MARKETING_VERSION)</string>
     <key>CFBundleVersion</key>
     <string>$(CURRENT_PROJECT_VERSION)</string>
+    <!-- The Printer widget asks the printer itself (PrinterProbe.swift). The extension shares
+         the app's Local Network permission; Bonjour still wants the service types here. -->
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>PrintJet looks for printers on your Wi-Fi network.</string>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_ipp._tcp</string>
+        <string>_ipps._tcp</string>
+    </array>
     <key>NSExtension</key>
     <dict>
         <key>NSExtensionPointIdentifier</key>

@@ -46,6 +46,11 @@ targets:
       # Shared with the app: the activity's attributes and intents, and its views.
       - Sources/PrintJet/LiveActivity/PrintActivity.swift
       - Sources/PrintJet/LiveActivity/PrintActivityViews.swift
+      # The Printer widget's model and views, and the widgets' links and Control Center intent.
+      # (Not WidgetGallery.swift: that is the app's screenshot mode.)
+      - Sources/PrintJet/HomeWidgets/PrinterSnapshot.swift
+      - Sources/PrintJet/HomeWidgets/PrinterWidgetViews.swift
+      - Sources/PrintJet/HomeWidgets/WidgetLinks.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.printjet.ios.LiveActivity

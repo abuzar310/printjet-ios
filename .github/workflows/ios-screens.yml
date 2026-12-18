@@ -75,7 +75,7 @@ jobs:
           }
           xcrun simctl ui "$DEVICE" appearance light
           n=1
-          for s in home passport-tool passport-controls passport-downloads passport printers photos document pages layout sides size paper booklet turnover done share-sheet home-side2 live-activity live-activity-turnover activity settings scan copy intent-check-printer web web-preview text text-preview passport-camera docscan docscan-original; do
+          for s in home passport-tool passport-controls passport-downloads passport printers photos document pages layout sides size paper booklet turnover done share-sheet home-side2 live-activity live-activity-turnover widgets activity settings scan copy intent-check-printer web web-preview text text-preview passport-camera docscan docscan-original; do
             shoot "$s" "$(printf %02d $n)-$s"; n=$((n+1))
           done
           xcrun simctl ui "$DEVICE" appearance dark
@@ -83,7 +83,8 @@ jobs:
           shoot document "$(printf %02d $n)-document-dark"; n=$((n+1))
           shoot share-sheet "$(printf %02d $n)-share-sheet-dark"; n=$((n+1))
           shoot docscan "$(printf %02d $n)-docscan-dark"; n=$((n+1))
-          shoot live-activity "$(printf %02d $n)-live-activity-dark"
+          shoot live-activity "$(printf %02d $n)-live-activity-dark"; n=$((n+1))
+          shoot widgets "$(printf %02d $n)-widgets-dark"
           ls -la shots
 
       - uses: actions/upload-artifact@v4

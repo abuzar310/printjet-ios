@@ -8,6 +8,8 @@ struct PrintJetApp: App {
         WindowGroup {
             if let screen = DemoMode.screen, DemoMode.showsLiveActivity {
                 LiveActivityGallery(screen: screen)
+            } else if DemoMode.showsWidgets {
+                WidgetGallery()
             } else if DemoMode.screen == "share-sheet" {
                 ShareSheetDemo()
             } else if DemoMode.screen == "intent-check-printer" {
@@ -16,8 +18,15 @@ struct PrintJetApp: App {
                 RootView()
                     .environmentObject(state)
                     .tint(.brand)
-                    // "Open in PrintJet" from Files, Mail and other apps; web links and text files.
-                    .onOpenURL { url in WebText.shared.handle(url, state: state) }
+                    // "Open in PrintJet" from Files, Mail and other apps; web links and text files;
+                    // printjet://photos and the like from the widgets (WidgetLinks.swift).
+                    .onOpenURL { url in
+                        if let destination = WidgetDestination(url: url) {
+                            destination.open(state)
+                        } else {
+                            WebText.shared.handle(url, state: state)
+                        }
+                    }
             }
         }
     }

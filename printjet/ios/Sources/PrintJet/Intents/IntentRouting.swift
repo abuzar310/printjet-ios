@@ -8,6 +8,10 @@ enum AppRoute: Hashable {
     case photos
     case passport
     case scanDocument
+    /// The file picker (the Home Screen widget's Docs button).
+    case documents
+    /// The printer's scanner, eSCL (the widget's and Control Center's Scan buttons).
+    case printerScan
 }
 
 extension View {
@@ -15,8 +19,11 @@ extension View {
     func routesToHome(tab: Binding<Tab>) -> some View { modifier(RouteToHome(tab: tab)) }
 
     /// On HomeView: opens the screen a route asks for.
-    func intentRoutes(photos: Binding<Bool>, passport: Binding<Bool>, scan: Binding<Bool>) -> some View {
-        modifier(IntentRoutes(photos: photos, passport: passport, scan: scan))
+    func intentRoutes(photos: Binding<Bool>, passport: Binding<Bool>, scan: Binding<Bool>,
+                      documents: Binding<Bool> = .constant(false),
+                      printerScan: Binding<Bool> = .constant(false)) -> some View {
+        modifier(IntentRoutes(photos: photos, passport: passport, scan: scan, documents: documents,
+                              printerScan: printerScan))
     }
 }
 
@@ -51,6 +58,10 @@ private struct IntentRoutes: ViewModifier {
     @Binding var passport: Bool
     /// Pushes the document scanner (DocScan/DocScanView.swift).
     @Binding var scan: Bool
+    /// The file picker.
+    @Binding var documents: Bool
+    /// Pushes the printer's scanner (Scan/ScanView.swift).
+    @Binding var printerScan: Bool
 
     func body(content: Content) -> some View {
         content
@@ -78,6 +89,12 @@ private struct IntentRoutes: ViewModifier {
                 // The scanner's review screen opens the camera itself, and explains when there is none.
                 passport = false
                 scan = true
+            case .documents:
+                passport = false
+                documents = true
+            case .printerScan:
+                passport = false
+                printerScan = true
             }
         }
     }
