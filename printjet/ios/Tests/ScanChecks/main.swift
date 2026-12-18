@@ -1,9 +1,14 @@
 // Checks for the eSCL layer (Sources/PrintJet/Scan/ESCL.swift): capability and status parsing
-// against HP samples, and the ScanSettings documents sent to the scanner.
+// against HP samples, and the ScanSettings documents sent to the scanner. Then the scanner
+// certificate pins (Scan/ScanPins.swift), and on a Mac the scanner client against local HTTPS
+// servers (SCAN_CLIENT, set up by the script).
 //   Tests/run-scan-checks.sh
 import Foundation
 #if canImport(FoundationXML)
 import FoundationXML
+#endif
+#if canImport(Security)
+import Security
 #endif
 
 var failures = 0
@@ -188,6 +193,197 @@ expect(ESCL.jobURL(location: "/eSCL/ScanJobs/abc", base: base)?.absoluteString =
 expect(ESCL.jobURL(location: "http://localhost:8080/eSCL/ScanJobs/abc", base: base)?.absoluteString == "https://192.168.1.58:443/eSCL/ScanJobs/abc", "absolute Location on another origin")
 expect(ESCL.jobURL(location: "eSCL/ScanJobs/x", base: base)?.path == "/eSCL/ScanJobs/x", "no leading slash")
 expect(ESCL.jobURL(location: "  ", base: base) == nil, "empty Location")
+
+// MARK: - Certificate pins (ScanPins.swift)
+
+// The SHA-256 of samples/printer-cert-a.pem and -b.pem (two self-signed printer certificates),
+// as `openssl x509 -outform DER | openssl dgst -sha256` gives them.
+let pinA = "92d5c92d0ef6f23c78e1f07a0bdd745017fdbbf870c204d7de573da77b0cee55"
+let pinB = "8d9e1940118b9726ff50076c8b0516a353f32c64f5e7e5ce4b6b034bc8f7f86f"
+
+// The decision on its own.
+expect(ScanPins.decide(host: "192.168.1.58", seen: pinA, known: nil) == .pinAndTrust, "first use on a local host: remember and trust")
+expect(ScanPins.decide(host: "192.168.1.58", seen: pinA, known: pinA) == .trust, "the remembered certificate: trusted")
+expect(ScanPins.decide(host: "192.168.1.58", seen: pinB, known: pinA) == .changed, "another certificate: refused")
+expect(ScanPins.decide(host: "8.8.8.8", seen: pinA, known: nil) == .notLocal, "not local: normal checks, not pinned")
+expect(ScanPins.decide(host: "scanner.example.com", seen: pinA, known: pinA) == .notLocal, "not local, even with a pin")
+
+// With the store, on a throwaway UserDefaults suite.
+let pinSuite = "app.printjet.scan-checks.\(ProcessInfo.processInfo.processIdentifier)"
+if let defaults = UserDefaults(suiteName: pinSuite) {
+    let store = ScanPinStore(defaults: defaults)
+    expect(store.check(host: "192.168.1.58", seen: pinA) == .pinAndTrust, "first use trusts")
+    expect(store.pin("192.168.1.58") == pinA, "first use saves the pin")
+    expect(store.check(host: "192.168.1.58", seen: pinA) == .trust, "the same certificate passes")
+    expect(store.check(host: "192.168.1.58", seen: pinB) == .changed, "a changed certificate is refused")
+    expect(store.pin("192.168.1.58") == pinA, "a refused certificate doesn't replace the pin")
+    expect(store.check(host: "192.168.1.59", seen: pinB) == .pinAndTrust, "pins are per host")
+    expect(store.check(host: "8.8.8.8", seen: pinA) == .notLocal && store.pin("8.8.8.8") == nil, "a host off the network isn't pinned")
+    store.forget("192.168.1.58")
+    expect(store.pin("192.168.1.58") == nil, "forget")
+    expect(store.check(host: "192.168.1.58", seen: pinB) == .pinAndTrust, "after forget: first use again")
+    expect(store.check(host: "192.168.1.58", seen: pinB) == .trust && store.check(host: "192.168.1.58", seen: pinA) == .changed,
+           "after forget: the new certificate is the pin")
+    expect(store.pin("192.168.1.59") == pinB, "forget leaves other hosts")
+    // IPv6: a URL keeps the brackets, the challenge's host may not.
+    expect(store.check(host: "[fd00::5]", seen: pinA) == .pinAndTrust, "IPv6 in brackets: first use")
+    expect(store.check(host: "fd00::5", seen: pinA) == .trust, "the same host without brackets")
+    expect(store.check(host: "FD00::5", seen: pinB) == .changed, "upper case is the same host")
+    expect(store.pin("[fd00::5]") == pinA && store.pin("fd00::5") == pinA, "one pin for both spellings")
+    store.forget("fd00::5")
+    expect(store.pin("[fd00::5]") == nil, "forget without brackets forgets the bracketed host")
+    expect(store.check(host: "[fe80::1%25en0]", seen: pinA) == .pinAndTrust && store.pin("fe80::1") == pinA, "link-local: the zone is not part of the host")
+    expect(store.check(host: "HP-Smart-Tank.local.", seen: pinA) == .pinAndTrust && store.pin("hp-smart-tank.local") == pinA,
+           "Bonjour names: case and the trailing dot")
+    // Where the app keeps them, and still there for a new store (the next launch).
+    let kept = (defaults.dictionary(forKey: "printjet-scan-pins") ?? [:]).compactMapValues { $0 as? String }
+    expect(kept["192.168.1.59"] == pinB && kept["192.168.1.58"] == pinB, "UserDefaults \"printjet-scan-pins\": host -> fingerprint")
+    expect(ScanPinStore(defaults: defaults).check(host: "192.168.1.59", seen: pinB) == .trust, "pins outlive the store")
+    defaults.removePersistentDomain(forName: pinSuite)
+} else {
+    expect(false, "a UserDefaults suite for the pin store")
+}
+
+// Host keys and what counts as local (the Android app's list, and look-alikes that are not).
+expect(ScanPins.key("[FD00::5]") == "fd00::5" && ScanPins.key("fe80::1%en0") == "fe80::1", "IPv6 keys")
+expect(ScanPins.key("HP.local.") == "hp.local" && ScanPins.key("192.168.1.58") == "192.168.1.58", "name and IPv4 keys")
+for h in ["192.168.1.20", "10.0.0.5", "172.20.1.1", "169.254.3.4", "HP1234.local", "fe80::1", "[fd00::5]",
+          "fc00::1", "febf::1", "fe80::1%en0", "192.168.1.20.", "[FE80::1]"] {
+    expect(ScanPins.isLocal(h), "local: \(h)")
+}
+for h in ["8.8.8.8", "172.32.0.1", "printjet-sable.vercel.app", "2001:db8::1", "192.168.1", "fcbarcelona.com",
+          "fdic.gov", "fd::1", "fec0::1", "10.0.0.256", "010.0.0.1", "10.a.1.2", "10.0.0.1.5", "+10.0.0.1",
+          "::ffff:192.168.1.20", "localhost", "127.0.0.1", ""] {
+    expect(!ScanPins.isLocal(h), "not local: \(h)")
+}
+
+// MARK: - Fingerprints of real certificates (CryptoKit and Security: macOS)
+
+#if canImport(CryptoKit) && canImport(Security)
+func certificate(_ name: String) -> Data? {
+    guard let pem = String(data: sample(name), encoding: .utf8) else { return nil }
+    return Data(base64Encoded: pem.split(separator: "\n").filter { !$0.hasPrefix("-----") }.joined())
+}
+func serverTrust(_ chain: [SecCertificate]) -> SecTrust? {
+    var trust: SecTrust?
+    guard SecTrustCreateWithCertificates(chain as CFArray, SecPolicyCreateSSL(true, "192.168.1.58" as CFString), &trust) == errSecSuccess else { return nil }
+    return trust
+}
+if let a = certificate("printer-cert-a.pem"), let b = certificate("printer-cert-b.pem"),
+   let certA = SecCertificateCreateWithData(nil, a as CFData), let certB = SecCertificateCreateWithData(nil, b as CFData) {
+    expect(ScanPins.fingerprint(der: a) == pinA && ScanPins.fingerprint(der: b) == pinB, "SHA-256 of the DER bytes, lower-case hex")
+    expect(serverTrust([certA]).flatMap { ScanPins.fingerprint($0) } == pinA, "the fingerprint of a server's trust")
+    expect(serverTrust([certB, certA]).flatMap { ScanPins.fingerprint($0) } == pinB, "the leaf's, not another certificate's in the chain")
+} else {
+    expect(false, "the sample certificates load")
+}
+#else
+print("certificate fingerprints: skipped (no CryptoKit or Security here)")
+#endif
+
+// MARK: - The scanner client against local HTTPS servers (macOS)
+
+#if SCAN_CLIENT
+/// Runs [body] to the end, so the top-level code stays synchronous.
+func runToEnd(_ body: @escaping @Sendable () async -> Void) {
+    let done = DispatchSemaphore(value: 0)
+    Task.detached { await body(); done.signal() }
+    done.wait()
+}
+
+/// The control for the client checks: a session that accepts the test servers' certificate,
+/// without ScanPins. If even that doesn't connect, this Mac can't run the checks (no route, or
+/// App Transport Security in a command-line tool) and they are skipped. Test code only.
+final class Control: NSObject, URLSessionDelegate, @unchecked Sendable {
+    let host: String
+    private let lock = NSLock()
+    private var seen = false
+    var reached: Bool { lock.lock(); defer { lock.unlock() }; return seen }
+
+    init(host: String) { self.host = host }
+
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+              ScanPins.key(challenge.protectionSpace.host) == ScanPins.key(host),
+              let trust = challenge.protectionSpace.serverTrust else {
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
+        lock.lock(); seen = true; lock.unlock()
+        completionHandler(.useCredential, URLCredential(trust: trust))
+    }
+}
+
+/// ScannerClient against HTTPS servers on [host] (this Mac's private address), answering
+/// ScannerCapabilities with the Smart Tank sample: certificate a on [port], [port]+1 and [port]+2,
+/// certificate b on [port]+3 and, for the control, [port]+4. One scanner whose certificate
+/// changes; no port is asked again after a connection to it was let through, so no TLS session
+/// can be resumed past a check.
+func checkClient(host: String, port: Int, defaults: UserDefaults) {
+    @Sendable func server(_ offset: Int, at address: String? = nil) -> URL {
+        URL(string: "https://\(address ?? host):\(port + offset)/eSCL")!
+    }
+    let pins = ScanPinStore(defaults: defaults)
+    runToEnd {
+        let control = Control(host: host)
+        let session = URLSession(configuration: .ephemeral, delegate: control, delegateQueue: nil)
+        var request = URLRequest(url: server(4).appendingPathComponent("ScannerCapabilities"))
+        request.timeoutInterval = 10
+        let answer = try? await session.data(for: request)
+        session.invalidateAndCancel()
+        guard control.reached, (answer?.1 as? HTTPURLResponse)?.statusCode == 200 else {
+            print("scanner client over HTTPS: skipped (the test server at \(host) \(control.reached ? "was refused even when accepted" : "can't be reached"))")
+            return
+        }
+
+        func capabilities(_ base: URL) async -> Result<ESCL.Capabilities, ScanError> {
+            do { return .success(try await ScannerClient(base: base, pins: pins).capabilities(timeout: 10)) }
+            catch { return .failure(error as? ScanError ?? .unreachable) }
+        }
+        /// "ok", or the error's case, to compare.
+        func outcome(_ result: Result<ESCL.Capabilities, ScanError>) -> String {
+            switch result {
+            case .success: return "ok"
+            case .failure(.certificateChanged): return "certificateChanged"
+            case .failure(.unreachable): return "unreachable"
+            case .failure(let error): return "\(error)"
+            }
+        }
+        let first = await capabilities(server(0))
+        expect(outcome(first) == "ok", "client: first connection to a local scanner (\(first))")
+        if case .success(let caps) = first { expect(caps.makeAndModel.contains("Smart Tank"), "client: capabilities over HTTPS") }
+        expect(pins.pin(host) != nil, "client: the first certificate is remembered")
+        let again = await capabilities(server(1))
+        expect(outcome(again) == "ok", "client: the same certificate (on another port) is trusted (\(again))")
+        let other = await capabilities(server(3))
+        expect(outcome(other) == "certificateChanged", "client: another certificate on the same host is refused (\(other))")
+        if case .failure(.certificateChanged(let refused)) = other { expect(refused == ScanPins.key(host), "client: the refused host is named") }
+        pins.forget(host)
+        let renewed = await capabilities(server(3))
+        expect(outcome(renewed) == "ok", "client: after forget, the new certificate connects (\(renewed))")
+        let old = await capabilities(server(2))
+        expect(outcome(old) == "certificateChanged", "client: after forget, the old one is refused (\(old))")
+        let offNetwork = await capabilities(server(0, at: "127.0.0.1"))
+        expect(outcome(offNetwork) == "unreachable", "client: a self-signed certificate off the local network is refused (\(offNetwork))")
+        expect(pins.pin("127.0.0.1") == nil, "client: nothing pinned for a host that isn't local")
+        print("scanner client over HTTPS: checked against \(host)")
+    }
+}
+
+let env = ProcessInfo.processInfo.environment
+if let host = env["PJ_TLS_HOST"], let port = env["PJ_TLS_PORT"].flatMap({ Int($0) }) {
+    let suite = pinSuite + ".client"
+    if let defaults = UserDefaults(suiteName: suite) {
+        checkClient(host: host, port: port, defaults: defaults)
+        defaults.removePersistentDomain(forName: suite)
+    } else {
+        expect(false, "client: a UserDefaults suite")
+    }
+} else {
+    print("scanner client over HTTPS: skipped (no test servers)")
+}
+#endif
 
 print("\(checks - failures)/\(checks) scan checks passed")
 exit(failures == 0 ? 0 : 1)

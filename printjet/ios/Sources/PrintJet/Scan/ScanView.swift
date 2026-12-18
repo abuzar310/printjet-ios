@@ -40,6 +40,10 @@ struct ScanView: View {
 
                 scannerCard
                 if case .failed(let message) = model.phase { errorCard(message) }
+                if case .certificateChanged(let host) = model.phase {
+                    // Scan and Copy alike: both go through the same client.
+                    errorCard(ScanError.certificateChanged(host).localizedDescription, forgetCertificate: true)
+                }
                 settingsCard
                 if mode == .scan { pagesSection } else { copyNote }
             }
@@ -124,6 +128,7 @@ struct ScanView: View {
             switch model.phase {
             case .connecting: return "Connecting…"
             case .failed: return model.caps == nil ? "Not answering at \(s.host)" : s.host
+            case .certificateChanged: return s.host
             default:
                 let sources = model.sources.map { $0 == .platen ? "Glass" : (model.caps?.feederDuplex == true ? "Two-sided feeder" : "Feeder") }
                 return ([model.caps == nil ? nil : "Ready"] + sources).compactMap { $0 }.joined(separator: " · ")
@@ -134,7 +139,9 @@ struct ScanView: View {
             : "Asking \(state.selected!.name) and your Wi-Fi"
     }
 
-    private func errorCard(_ message: String) -> some View {
+    /// [forgetCertificate]: the scanner's certificate changed; after a printer reset the user can
+    /// forget the old one, and the next connection remembers the new one.
+    private func errorCard(_ message: String, forgetCertificate: Bool = false) -> some View {
         Card {
             HStack(alignment: .top, spacing: 14) {
                 IconBadge(symbol: "exclamationmark", size: 36, tint: .red)
@@ -142,6 +149,15 @@ struct ScanView: View {
                 Button("OK") { model.dismissError() }.font(.subheadline.weight(.semibold))
             }
             .padding(14)
+            if forgetCertificate {
+                Divider()
+                HStack {
+                    Spacer()
+                    Button("Forget certificate") { model.forgetCertificate() }.font(.subheadline.weight(.semibold))
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+            }
         }
     }
 

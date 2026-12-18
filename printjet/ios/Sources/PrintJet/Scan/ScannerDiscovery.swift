@@ -140,14 +140,23 @@ final class ScannerDiscovery {
         return ["https://\(h):443/eSCL", "http://\(h):80/eSCL", "http://\(h):8080/eSCL"].compactMap(URL.init(string:))
     }
 
-    /// The first root at the printer's addresses that answers with eSCL capabilities.
-    static func probe(_ printer: Printer) async -> (Scanner, ESCL.Capabilities)? {
+    /// The first root at the printer's addresses that answers with eSCL capabilities. A root whose
+    /// certificate changed ends the search with that error, so the scan screen can say so (and
+    /// offer Forget certificate) instead of going on to plain HTTP.
+    static func probe(_ printer: Printer) async -> (Scanner, Result<ESCL.Capabilities, ScanError>)? {
         for host in hosts(of: printer) {
-            for base in candidateBases(host: host) {
+            let bases = candidateBases(host: host)
+            for (i, base) in bases.enumerated() {
                 if Task.isCancelled { return nil }
-                if let caps = try? await ScannerClient(base: base).capabilities(timeout: 4) {
+                do {
+                    let caps = try await ScannerClient(base: base).capabilities(timeout: 4)
                     let name = caps.makeAndModel.nilIfEmpty ?? printer.name
-                    return (Scanner(id: "printer:\(host)", name: name, base: base), caps)
+                    return (Scanner(id: "printer:\(host)", name: name, base: base), .success(caps))
+                } catch ScanError.certificateChanged(let changed) {
+                    let scanner = Scanner(id: "printer:\(host)", name: printer.name, base: base, alternates: Array(bases[(i + 1)...]))
+                    return (scanner, .failure(.certificateChanged(changed)))
+                } catch {
+                    // Nothing at this root: try the next.
                 }
             }
         }

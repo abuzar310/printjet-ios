@@ -140,7 +140,7 @@ private struct PrinterDetails: View {
                             dismiss()
                             state.openTestPage()
                         } label: {
-                            Label("Print test page", systemImage: "doc.richtext")
+                            Label("Print test page", systemImage: "printer.dotmatrix")
                         }
                     }
                 }

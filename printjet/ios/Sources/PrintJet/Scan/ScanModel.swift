@@ -23,6 +23,9 @@ final class ScanModel: ObservableObject {
         /// [received] pages of this job so far.
         case scanning(received: Int)
         case failed(String)
+        /// The scanner at [host] showed another certificate than the one remembered for it
+        /// (ScanPins): the screen offers Forget certificate.
+        case certificateChanged(host: String)
     }
 
     @Published private(set) var scanners: [Scanner] = []
@@ -94,11 +97,17 @@ final class ScanModel: ObservableObject {
             let hosts = ScannerDiscovery.hosts(of: printer)
             if self.scanners.contains(where: { s in hosts.contains(s.host) || s.id == printer.id }) { return }
             guard let result = await ScannerDiscovery.probe(printer), !Task.isCancelled else { return }
-            let (found, caps) = result
+            let (found, answer) = result
             self.probed = found
             if self.scanner == nil || self.scannerID == found.id {
-                self.caps = caps
-                self.fitSettings()
+                switch answer {
+                case .success(let caps):
+                    self.caps = caps
+                    self.fitSettings()
+                case .failure(let error):
+                    self.caps = nil
+                    self.fail(error)
+                }
                 if self.scannerID != found.id { self.scannerID = found.id }
             }
             self.objectWillChange.send()
@@ -128,6 +137,7 @@ final class ScanModel: ObservableObject {
     }
 
     /// Reads the chosen scanner's capabilities, trying its other addresses when one doesn't answer.
+    /// A changed certificate stops there (no falling back to plain HTTP): the user decides.
     func connect() {
         connecting?.cancel()
         guard !DemoMode.isOn else { return }
@@ -135,19 +145,44 @@ final class ScanModel: ObservableObject {
         guard let scanner, !isBusy else { return }
         phase = .connecting
         connecting = Task { [weak self] in
-            for base in scanner.allBases {
+            var problem = ScanError.unreachable
+            addresses: for base in scanner.allBases {
                 guard !Task.isCancelled else { return }
-                if let caps = try? await ScannerClient(base: base).capabilities() {
+                do {
+                    let caps = try await ScannerClient(base: base).capabilities()
                     guard let self, !Task.isCancelled else { return }
                     self.active = base
                     self.caps = caps
                     self.fitSettings()
                     self.phase = .idle
                     return
+                } catch ScanError.certificateChanged(let host) {
+                    problem = .certificateChanged(host)
+                    break addresses
+                } catch {
+                    // Not answering here: try the scanner's next address.
                 }
             }
             guard let self, !Task.isCancelled else { return }
-            self.phase = .failed(ScanError.unreachable.errorDescription ?? "")
+            self.fail(problem)
+        }
+    }
+
+    /// After a printer reset: forgets the certificate remembered for the scanner and connects
+    /// again, which remembers the one it shows now.
+    func forgetCertificate() {
+        guard case .certificateChanged(let host) = phase else { return }
+        ScanPinStore.shared.forget(host)
+        phase = .idle
+        connect()
+    }
+
+    /// Shows [error]: a changed certificate gets its own phase, for Forget certificate.
+    private func fail(_ error: Error) {
+        if case ScanError.certificateChanged(let host) = error {
+            phase = .certificateChanged(host: host)
+        } else {
+            phase = .failed((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
         }
     }
 
@@ -226,7 +261,7 @@ final class ScanModel: ObservableObject {
                     self.phase = .idle
                     then?(added)
                 } else {
-                    self.phase = .failed((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+                    self.fail(error)
                 }
             }
         }
@@ -243,7 +278,10 @@ final class ScanModel: ObservableObject {
     }
 
     func dismissError() {
-        if case .failed = phase { phase = .idle }
+        switch phase {
+        case .failed, .certificateChanged: phase = .idle
+        default: break
+        }
     }
 
     // MARK: - Pages
