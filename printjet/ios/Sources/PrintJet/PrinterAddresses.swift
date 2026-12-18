@@ -1,5 +1,7 @@
-import Network
+import Foundation
+#if canImport(UIKit)
 import UIKit
+#endif
 
 /**
  The printer status check (AppState.checkReachable): which of a printer's addresses AirPrint can
@@ -40,10 +42,40 @@ enum PrinterAddresses {
         return urls
     }
 
+    /// True for 192.168.1.6 and fe80::1 (with or without brackets and a %interface), false for
+    /// host and Bonjour names.
     static func isIPAddress(_ url: URL) -> Bool {
-        guard let host = url.host else { return false }
-        return IPv4Address(host) != nil || IPv6Address(host) != nil
+        guard var host = url.host, !host.isEmpty else { return false }
+        if host.hasPrefix("["), host.hasSuffix("]") { host = String(host.dropFirst().dropLast()) }
+        if let zone = host.firstIndex(of: "%") { host = String(host[..<zone]) }
+        var v4 = in_addr()
+        var v6 = in6_addr()
+        return inet_pton(AF_INET, host, &v4) == 1 || inet_pton(AF_INET6, host, &v6) == 1
     }
+
+    // MARK: - Words
+
+    /// "Bonjour name", "Host name" or "IP address", for the details screen.
+    static func kind(_ url: URL) -> String {
+        if url.host?.lowercased().contains("._tcp") == true { return "Bonjour name" }
+        return isIPAddress(url) ? "IP address" : "Host name"
+    }
+
+    /// What happened at [check], in a few words.
+    static func outcome(_ check: AddressCheck) -> String {
+        if check.ok { return "Answered" }
+        if !check.tried { return "Not tried (an earlier address answered)" }
+        return check.detail.map { "No answer: \($0)" } ?? "No answer"
+    }
+
+    /// Why an address didn't answer: our time limit ran out, or AirPrint said no after [seconds].
+    static func reason(timedOut: Bool, seconds: TimeInterval) -> String {
+        timedOut ? "timed out after \(Int(timeout)) s" : "AirPrint gave up after \(String(format: "%.1f", seconds)) s"
+    }
+}
+
+#if canImport(UIKit)
+extension PrinterAddresses {
 
     // MARK: - Asking
 
@@ -61,8 +93,7 @@ enum PrinterAddresses {
             let started = Date()
             let (ok, timedOut) = await contact(url, timeout: timeout)
             // How long AirPrint took to say no tells a lookup that failed at once from a slow one.
-            let seconds = String(format: "%.1f", Date().timeIntervalSince(started))
-            let why: String? = ok ? nil : timedOut ? "no answer in \(Int(timeout)) s" : "AirPrint gave up after \(seconds) s"
+            let why: String? = ok ? nil : reason(timedOut: timedOut, seconds: Date().timeIntervalSince(started))
             tried.append(AddressCheck(url: url, ok: ok, date: Date(), detail: why))
             if ok {
                 for other in order(addresses(), first: first) where !asked.contains(other.absoluteString) {
@@ -94,21 +125,6 @@ enum PrinterAddresses {
         }
     }
 
-    // MARK: - Words
-
-    /// "Bonjour name", "Host name" or "IP address", for the details screen.
-    static func kind(_ url: URL) -> String {
-        if url.host?.lowercased().contains("._tcp") == true { return "Bonjour name" }
-        return isIPAddress(url) ? "IP address" : "Host name"
-    }
-
-    /// What happened at [check], in a few words.
-    static func outcome(_ check: AddressCheck) -> String {
-        if check.ok { return "Answered" }
-        if !check.tried { return "Not tried (an earlier address answered)" }
-        return check.detail.map { "No answer: \($0)" } ?? "No answer"
-    }
-
     // MARK: - Screenshot mode
 
     /// The HP's first check on the owner's phone, with the host name answering: two Bonjour names
@@ -118,10 +134,13 @@ enum PrinterAddresses {
         let now = Date()
         guard p.id == "demo-hp" else { return [AddressCheck(url: p.url, ok: true, date: now)] }
         return [
-            AddressCheck(url: PrinterDiscovery.bonjourURL(name: name, secure: true), ok: false, date: now, detail: "no answer in 4 s"),
-            AddressCheck(url: PrinterDiscovery.bonjourURL(name: name, secure: false), ok: false, date: now, detail: "no answer in 4 s"),
+            AddressCheck(url: PrinterDiscovery.bonjourURL(name: name, secure: true), ok: false, date: now,
+                         detail: reason(timedOut: true, seconds: timeout)),
+            AddressCheck(url: PrinterDiscovery.bonjourURL(name: name, secure: false), ok: false, date: now,
+                         detail: reason(timedOut: true, seconds: timeout)),
             AddressCheck(url: URL(string: "ipp://HP57D5B5.local:631/ipp/print")!, ok: true, date: now),
             AddressCheck(url: p.url, ok: false, date: now, tried: false),
         ]
     }
 }
+#endif

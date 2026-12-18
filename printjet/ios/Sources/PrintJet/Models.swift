@@ -8,7 +8,7 @@ struct AddressCheck: Hashable {
     var url: URL
     var ok: Bool
     var date: Date
-    /// Why it didn't answer, when known ("no answer in 4 s").
+    /// Why it didn't answer, when known ("timed out after 4 s").
     var detail: String? = nil
     /// False for an address not asked because an earlier one answered.
     var tried = true

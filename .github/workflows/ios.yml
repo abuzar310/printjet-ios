@@ -49,6 +49,10 @@ jobs:
         working-directory: printjet/ios
         run: ./Tests/run-ink-checks.sh
 
+      - name: Address checks
+        working-directory: printjet/ios
+        run: ./Tests/run-address-checks.sh
+
       - name: Build for iPhone
         working-directory: printjet/ios
         run: |
