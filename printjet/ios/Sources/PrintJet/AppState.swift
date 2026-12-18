@@ -486,7 +486,13 @@ final class AppState: ObservableObject {
             cancelling = true
             let report = await IppCenter.shared.cancelAtPrinter() ?? StopReport(kind: .alreadyFinished)
             cancelling = false
+            guard case .done? = job else { return }
             let message = report.message(sheets: nil, part: .whole)
+            if report.kind == .alreadyFinished {
+                // Nothing left to stop: the job stays printed.
+                job = .done(ok: true, message: message)
+                return
+            }
             job = .cancelled(side: 1, of: 1, message: message)
             // The finished job's "Printed" on the Lock Screen would be wrong now.
             PrintActivityController.endAll()

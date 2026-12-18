@@ -399,6 +399,11 @@ final class IppCenter: ObservableObject {
             job?.percent = nil
 
             if cancelRequested {
+                // Cancel came as the upload ended: a Print-Job the printer took names its job here.
+                if atPrinter?.id == nil, case let .success(reply) = result, let ipp = reply.ipp, ipp.ok,
+                   let id = ipp.int("job-id") {
+                    atPrinter?.id = id
+                }
                 return .cancelled(await stopAtPrinter(atPrinter, percent: percent))
             }
             switch result {
@@ -508,11 +513,13 @@ final class IppCenter: ObservableObject {
      printer to cancel it. Nil when PrintJet has no direct job there to stop.
      */
     func cancelAtPrinter() async -> StopReport? {
-        guard !sending, let ref = atPrinter else { return nil }
+        guard !sending else { return nil }
         if let state = atPrinterState, IppJobState.isFinal(state) {
+            // The watcher heard the job end: printed (9), or cancelled or aborted at the printer.
             atPrinter = nil
-            return nil
+            return StopReport(kind: state == 9 ? .alreadyFinished : .stopped, jobState: state)
         }
+        guard let ref = atPrinter else { return nil }
         watcher?.cancel()
         // The job was sent whole: its line ("Accepted as job 12") stays, with the printer's word.
         let line = job?.line
