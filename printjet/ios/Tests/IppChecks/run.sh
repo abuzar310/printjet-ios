@@ -11,8 +11,9 @@ swiftc -O -o "$tmp/checks" Sources/PrintJet/Models.swift Sources/PrintJet/IPP/Ip
   Sources/PrintJet/IPP/IppPrinterInfo.swift Sources/PrintJet/IPP/Raster.swift Tests/IppChecks/main.swift
 "$tmp/checks" "$tmp/swift"
 
-if command -v kotlinc >/dev/null 2>&1; then
-  kotlinc -nowarn ../app/app/src/main/java/app/printjet/Raster.kt Tests/IppChecks/AndroidRaster.kt \
+android=../app/app/src/main/java/app/printjet/Raster.kt
+if command -v kotlinc >/dev/null 2>&1 && [ -f "$android" ]; then
+  kotlinc -nowarn "$android" Tests/IppChecks/AndroidRaster.kt \
     -include-runtime -d "$tmp/android.jar" 2>/dev/null
   java -cp "$tmp/android.jar" AndroidRasterKt "$tmp/android"
   n=0
@@ -23,5 +24,5 @@ if command -v kotlinc >/dev/null 2>&1; then
   test "$n" -gt 0
   echo "raster parity: $n files byte-identical to the Android encoder"
 else
-  echo "raster parity: skipped (kotlinc not on PATH)"
+  echo "raster parity: skipped (needs kotlinc and the Android app's Raster.kt)"
 fi

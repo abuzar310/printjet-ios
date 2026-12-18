@@ -194,7 +194,11 @@ final class IppCenter: ObservableObject {
     }
 
     private func stopped(_ report: StopReport) -> SendResult {
-        job?.line = "Cancelled"
+        switch report.kind {
+        case .nothingSent: job?.line = "Not sent"
+        case .airPrint: job?.line = "With AirPrint"
+        default: job?.line = report.percentSent.map { "Stopped at \($0)%" } ?? "Stopped"
+        }
         job?.percent = nil
         if let state = report.jobState { job?.printerState = IppJobState.label(state) }
         return .cancelled(report)
@@ -219,7 +223,7 @@ final class IppCenter: ObservableObject {
         abortAirPrint = nil
         switch result {
         case .finished(let ok, _): job?.line = ok ? "Sent" : "Not sent"
-        case .cancelled: job?.line = "Cancelled"
+        case .cancelled: job?.line = "With AirPrint"
         }
         return result
     }
@@ -510,9 +514,11 @@ final class IppCenter: ObservableObject {
             return nil
         }
         watcher?.cancel()
+        // The job was sent whole: its line ("Accepted as job 12") stays, with the printer's word.
+        let line = job?.line
         let report = await stopAtPrinter(ref, percent: nil)
         if job?.path == .ipp {
-            job?.line = "Cancelled"
+            if let line { job?.line = line }
             if let state = report.jobState { job?.printerState = IppJobState.label(state) }
         }
         return report
@@ -529,14 +535,17 @@ final class IppCenter: ObservableObject {
             try? await Task.sleep(for: .milliseconds(600))
             id = await Self.findJob(ref)
         }
-        let report: StopReport
+        var report: StopReport
         if let id {
             report = await Self.cancelJob(ref, id)
+            // Cancelled before any of the pages went out (just after Create-Job).
+            if percent == 0, report.kind == .stopped { report.kind = .nothingSent }
         } else if percent == 0 {
             report = StopReport(kind: .nothingSent)
         } else {
-            report = StopReport(kind: .stoppedSending, percentSent: percent)
+            report = StopReport(kind: .stoppedSending)
         }
+        report.percentSent = percent
         atPrinter = nil
         atPrinterState = report.jobState
         return report
@@ -666,7 +675,7 @@ final class IppCenter: ObservableObject {
 
     /// Screenshot mode: a direct job the printer cancelled.
     func installDemoCancelled() {
-        job = DirectJobStatus(path: .ipp, format: "PWG raster, 300 dpi", line: "Cancelled",
+        job = DirectJobStatus(path: .ipp, format: "PWG raster, 300 dpi", line: "Stopped at 38%",
                               printerState: IppJobState.label(7))
     }
 }
