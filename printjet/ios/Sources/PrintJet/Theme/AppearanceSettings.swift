@@ -2,6 +2,9 @@ import SwiftUI
 
 /// Settings → Appearance: System, Light or Dark, and the accent colour. Both apply at once
 /// (ThemeRoot.swift) and are kept in ThemeStore.
+///
+/// Plain stacks and a small custom layout only: the first version, with LazyVGrid, AnyLayout and
+/// Grid in these rows, froze the Settings tab on its first layout in the simulator.
 struct AppearanceSection: View {
     @AppStorage(ThemeStore.themeKey, store: ThemeStore.defaults) private var theme: ThemeMode = .system
     @AppStorage(ThemeStore.accentKey, store: ThemeStore.defaults) private var accent: AccentChoice = .blue
@@ -22,12 +25,15 @@ private struct ThemeChooser: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let rows = typeSize.isAccessibilitySize
-        let layout = rows ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
-                          : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
-        layout {
-            ForEach(ThemeMode.allCases) { mode in
-                option(mode, rows: rows)
+        Group {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(ThemeMode.allCases) { option($0, rows: true) }
+                }
+            } else {
+                HStack(alignment: .top, spacing: 8) {
+                    ForEach(ThemeMode.allCases) { option($0, rows: false) }
+                }
             }
         }
         .padding(.vertical, 6)
@@ -48,7 +54,7 @@ private struct ThemeChooser: View {
                 } else {
                     VStack(spacing: 8) {
                         ThemePreview(mode: mode, accent: accent, selected: on).frame(width: 58, height: 104)
-                        Text(mode.name).font(.subheadline).lineLimit(1).minimumScaleFactor(0.8)
+                        Text(mode.name).font(.subheadline)
                         check(on)
                     }
                     .frame(maxWidth: .infinity)
@@ -105,13 +111,11 @@ private struct ThemePreview: View {
             Capsule().fill(Color.primary.opacity(0.8)).frame(width: 22, height: 3).padding(.top, 9)
             RoundedRectangle(cornerRadius: 3, style: .continuous).fill(card).frame(height: 15)
                 .overlay(alignment: .leading) { badge(6).padding(.leading, 4) }
-            Grid(horizontalSpacing: 4, verticalSpacing: 4) {
-                ForEach(0..<2, id: \.self) { _ in
-                    GridRow {
-                        ForEach(0..<2, id: \.self) { _ in
-                            RoundedRectangle(cornerRadius: 3, style: .continuous).fill(card).frame(height: 17)
-                                .overlay(alignment: .topLeading) { badge(5).padding(3) }
-                        }
+            ForEach(0..<2, id: \.self) { _ in
+                HStack(spacing: 4) {
+                    ForEach(0..<2, id: \.self) { _ in
+                        RoundedRectangle(cornerRadius: 3, style: .continuous).fill(card).frame(height: 17)
+                            .overlay(alignment: .topLeading) { badge(5).padding(3) }
                     }
                 }
             }
@@ -136,7 +140,7 @@ private struct ThemePreview: View {
 }
 
 /// A row of colour swatches; the chosen one has a ring and a checkmark. They wrap onto more
-/// rows as the text grows.
+/// rows when they don't fit, as the text grows.
 private struct AccentChooser: View {
     @Binding var selection: AccentChoice
     @ScaledMetric(relativeTo: .body) private var swatch: CGFloat = 28
@@ -149,7 +153,7 @@ private struct AccentChooser: View {
                 Text(selection.name).foregroundStyle(.secondary)
             }
             .accessibilityElement(children: .combine)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: max(44, swatch + 14)), spacing: 4)], spacing: 4) {
+            SwatchRows {
                 ForEach(AccentChoice.allCases) { choice in
                     swatchButton(choice)
                 }
@@ -180,5 +184,41 @@ private struct AccentChooser: View {
         .buttonStyle(.plain)
         .accessibilityLabel(choice.name)
         .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// Equal columns, as many as fit the width (each as wide as the widest item), spread across it;
+/// the items go on as many rows as they need. Its size depends only on the width it is offered.
+private struct SwatchRows: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let item = itemSize(subviews)
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? item.width * CGFloat(subviews.count)
+        let columns = columnCount(width: width, item: item, count: subviews.count)
+        let rows = (subviews.count + columns - 1) / columns
+        return CGSize(width: width, height: item.height * CGFloat(rows))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let item = itemSize(subviews)
+        let columns = columnCount(width: bounds.width, item: item, count: subviews.count)
+        let cell = bounds.width / CGFloat(columns)
+        for (i, view) in subviews.enumerated() {
+            let center = CGPoint(x: bounds.minX + cell * (CGFloat(i % columns) + 0.5),
+                                 y: bounds.minY + item.height * (CGFloat(i / columns) + 0.5))
+            view.place(at: center, anchor: .center, proposal: ProposedViewSize(item))
+        }
+    }
+
+    private func itemSize(_ subviews: Subviews) -> CGSize {
+        subviews.reduce(CGSize.zero) { size, view in
+            let s = view.sizeThatFits(.unspecified)
+            return CGSize(width: max(size.width, s.width), height: max(size.height, s.height))
+        }
+    }
+
+    private func columnCount(width: CGFloat, item: CGSize, count: Int) -> Int {
+        guard count > 0 else { return 1 }
+        guard item.width > 0 else { return count }
+        return min(max(Int(width / item.width), 1), count)
     }
 }
