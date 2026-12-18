@@ -37,6 +37,9 @@ private struct ThemeChooser: View {
             }
         }
         .padding(.vertical, 6)
+        // The line under the phones starts at the row's edge, like the rows below, not under
+        // "System" (the first text in the row, which List would line it up with).
+        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
         .sensoryFeedback(.selection, trigger: selection)
     }
 
@@ -194,7 +197,8 @@ private struct AccentChooser: View {
 }
 
 /// Equal columns, as many as fit the width (each as wide as the widest item), spread across it;
-/// the items go on as many rows as they need. Its size depends only on the width it is offered.
+/// the items go on as many rows as they need, split evenly. Its size depends only on the width
+/// it is offered.
 /// (SwiftUI.Layout: PrintJet has its own Layout, the pages-per-sheet setting.)
 private struct SwatchRows: SwiftUI.Layout {
     func sizeThatFits(proposal: ProposedViewSize, subviews: LayoutSubviews, cache: inout ()) -> CGSize {
@@ -226,9 +230,15 @@ private struct SwatchRows: SwiftUI.Layout {
         return size
     }
 
+    /// As many columns as fit, then as few as fill the same number of rows, so swatches that
+    /// wrap split evenly (4 and 3, not 6 and 1 alone). On an iPhone SE all seven fit one row
+    /// up to the second-largest standard text size (3 points to spare at the default size).
     private func columnCount(width: CGFloat, item: CGSize, count: Int) -> Int {
         guard count > 0 else { return 1 }
         guard item.width > 0 else { return count }
-        return min(max(Int(width / item.width), 1), count)
+        // Half a point of slack, so a width that is exactly n items isn't lost to rounding.
+        let fit = min(max(Int((width + 0.5) / item.width), 1), count)
+        let rows = (count + fit - 1) / fit
+        return (count + rows - 1) / rows
     }
 }

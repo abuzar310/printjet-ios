@@ -24,8 +24,14 @@ enum ThemeDemo {
 
     typealias Look = (theme: ThemeMode, accent: AccentChoice)
 
-    /// Stores the screenshot's starting look before anything is drawn, and changes it a moment
-    /// later. Nothing outside screenshot mode.
+    /// When the look changes: after the screen and any sheet or cover on it are up (the print
+    /// screen's cover and the web sheet take about 2 s, Passport scrolls to its controls at about
+    /// 3 s), so the picture shows them following a change, not drawn after it. Still well before
+    /// the workflow's screenshot (6 s or more after launch).
+    static let changeDelay: TimeInterval = 4
+
+    /// Stores the screenshot's starting look before anything is drawn, and changes it once the
+    /// screen is up. Nothing outside screenshot mode.
     static func prepare() {
         let args = ProcessInfo.processInfo.arguments
         guard let i = args.firstIndex(of: "-PJScreen"), i + 1 < args.count else { return }
@@ -43,7 +49,7 @@ enum ThemeDemo {
         }
         store(start)
         if let end {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { store(end) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + changeDelay) { store(end) }
         }
     }
 
