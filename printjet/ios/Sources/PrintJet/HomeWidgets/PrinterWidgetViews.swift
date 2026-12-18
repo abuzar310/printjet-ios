@@ -184,16 +184,25 @@ struct PrinterRectangularView: View {
     var snapshot: PrinterSnapshot
 
     var body: some View {
+        // A long printer name takes a second line so its model number shows; the detail line
+        // then gives way.
+        ViewThatFits(in: .vertical) {
+            lines(showDetail: true)
+            lines(showDetail: false)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func lines(showDetail: Bool) -> some View {
         VStack(alignment: .leading, spacing: 1) {
-            // Long printer names lose the middle, not the model number at the end.
-            Label(snapshot.printer, systemImage: snapshot.symbol)
-                .font(.headline)
-                .widgetAccentable()
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .truncationMode(.middle)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: snapshot.symbol).accessibilityHidden(true)
+                Text(snapshot.printer).lineLimit(2).minimumScaleFactor(0.8)
+            }
+            .font(.headline)
+            .widgetAccentable()
             Text(snapshot.statusLabel).font(.subheadline).lineLimit(1)
-            if let detail = snapshot.detail {
+            if showDetail, let detail = snapshot.detail {
                 Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
         }

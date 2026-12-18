@@ -132,17 +132,17 @@ struct HistoryRow: View {
                 .foregroundStyle(entry.ok ? Color.ok : Color.red)
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.title).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
-                if typeSize.isAccessibilitySize {
-                    Text(entry.detail).font(.footnote).foregroundStyle(.secondary).lineLimit(4)
-                } else {
-                    // A long printer name gives up its middle; the time always shows.
-                    HStack(spacing: 0) {
-                        Text(entry.what).lineLimit(1).truncationMode(.middle)
-                        Text(" · \(entry.when)").lineLimit(1).fixedSize()
+                // One line when it fits. Otherwise the time goes under the pages and printer, so
+                // neither the time nor the printer's model number is cut off.
+                ViewThatFits(in: .horizontal) {
+                    Text(entry.detail).lineLimit(1)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(entry.what).lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
+                        Text(entry.when).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                     }
-                    .font(.footnote).foregroundStyle(.secondary)
-                    .accessibilityElement(children: .combine)
                 }
+                .font(.footnote).foregroundStyle(.secondary)
+                .accessibilityElement(children: .combine)
             }
             Spacer(minLength: 0)
         }
