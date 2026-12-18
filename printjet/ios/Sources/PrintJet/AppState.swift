@@ -29,6 +29,8 @@ final class AppState: ObservableObject {
     @Published var job: JobStage? { didSet { syncActivity() } }
     @Published private(set) var history: [HistoryEntry] = []
     @Published var openError: String?
+    /// A screen Siri, Shortcuts or the Action button asked for (Intents/IntentRouting.swift).
+    @Published var route: AppRoute?
 
     private let defaults = UserDefaults.standard
     private lazy var discovery = PrinterDiscovery(

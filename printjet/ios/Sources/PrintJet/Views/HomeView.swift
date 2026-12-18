@@ -9,7 +9,11 @@ struct HomeView: View {
     @State private var importing = false
     @State private var showHelp = false
     @State private var loadingPhotos = false
+    /// The photo library, opened by the "Print photos" intent.
+    @State private var pickingPhotos = false
     @State private var passport = DemoMode.screen?.hasPrefix("passport-") == true
+    @State private var scanning = DocScanDemo.opensFromHome
+    @State private var scanMode: ScanMode? = DemoMode.scanMode
     /// Narrowest tile; grows with the text size, so big text gets one tile per row.
     @ScaledMetric(relativeTo: .headline) private var tileWidth: CGFloat = 160
 
@@ -26,13 +30,33 @@ struct HomeView: View {
                             ActionTile(symbol: "photo.on.rectangle", title: "Photos", subtitle: "From your library")
                         }
                         Button { importing = true } label: {
-                            ActionTile(symbol: "doc", title: "Documents", subtitle: "PDF files")
+                            ActionTile(symbol: "doc", title: "Documents", subtitle: "PDF and text files")
+                        }
+                        Button { WebText.shared.show(.web(""), state: state) } label: {
+                            ActionTile(symbol: "globe", title: "Web page", subtitle: "From a link")
+                        }
+                        Button { WebText.shared.show(.text(""), state: state) } label: {
+                            ActionTile(symbol: "text.alignleft", title: "Text", subtitle: "Type or paste")
                         }
                         Button { passport = true } label: {
                             ActionTile(symbol: "person.crop.square", title: "Passport photo", subtitle: "Passport and visa photos")
                         }
                         Button { state.openTestPage() } label: {
                             ActionTile(symbol: "slider.horizontal.3", title: "Test page", subtitle: "Check print quality")
+                        }
+                    }
+                    .buttonStyle(.plain)
+
+                    SectionTitle(text: "Scan")
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: tileWidth), spacing: 12)], spacing: 12) {
+                        Button { scanMode = .scan } label: {
+                            ActionTile(symbol: "scanner", title: "Scan", subtitle: "To PDF or pictures")
+                        }
+                        Button { scanMode = .copy } label: {
+                            ActionTile(symbol: "doc.on.doc", title: "Copy", subtitle: "Scan and print")
+                        }
+                        Button { scanning = true } label: {
+                            ActionTile(symbol: "doc.viewfinder", title: "Scan document", subtitle: "With the iPhone camera")
                         }
                     }
                     .buttonStyle(.plain)
@@ -77,6 +101,8 @@ struct HomeView: View {
             .background(Color.page)
             .navigationTitle("PrintJet")
             .navigationDestination(isPresented: $passport) { PassportView() }
+            .navigationDestination(isPresented: $scanning) { DocScanView(paper: state.options.paper) }
+            .navigationDestination(item: $scanMode) { ScanView(mode: $0) }
             .overlay {
                 if loadingPhotos { ProgressView().controlSize(.large) }
             }
@@ -96,10 +122,12 @@ struct HomeView: View {
                 state.open(PrintDocument.images(images))
             }
         }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf, .image]) { result in
-            if case .success(let url) = result { state.open(PrintDocument.file(at: url)) }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf, .image, .plainText]) { result in
+            if case .success(let url) = result { WebText.shared.handle(url, state: state) }
         }
         .sheet(isPresented: $showHelp) { OtherAppsHelp() }
+        .photosPicker(isPresented: $pickingPhotos, selection: $photoItems, maxSelectionCount: 20, matching: .images)
+        .intentRoutes(photos: $pickingPhotos, passport: $passport, scan: $scanning)
     }
 }
 

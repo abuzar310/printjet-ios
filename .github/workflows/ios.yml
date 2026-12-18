@@ -41,6 +41,10 @@ jobs:
           brew install xcodegen
           ./make-xcode-project.sh
 
+      - name: Scan (eSCL) checks
+        working-directory: printjet/ios
+        run: ./Tests/run-scan-checks.sh
+
       - name: Build for iPhone
         working-directory: printjet/ios
         run: |
@@ -80,6 +84,11 @@ jobs:
             | grep -E 'CFBundle(Identifier|ShortVersionString|Version)"|NSExtension(PointIdentifier|PrincipalClass)'
           plutil -extract NSExtension.NSExtensionPointIdentifier raw "$SHARE/Info.plist" | grep -qx com.apple.share-services
           plutil -extract NSExtension.NSExtensionAttributes.NSExtensionActivationRule raw "$SHARE/Info.plist" | grep -q 'UTI-CONFORMS-TO "public.image"'
+          # Siri, Shortcuts and Spotlight read the App Intents from the metadata Xcode extracts.
+          test -d Payload/PrintJet.app/Metadata.appintents
+          ls Payload/PrintJet.app/Metadata.appintents
+          grep -o -E '"(CheckPrinterIntent|PrintPhotosIntent|PrintTestPageIntent|MakePassportPhotoIntent|ScanDocumentIntent|PrintFileIntent)"' \
+            Payload/PrintJet.app/Metadata.appintents/extract.actionsdata | sort -u || true
 
       - uses: actions/upload-artifact@v4
         with:

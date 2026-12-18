@@ -19,7 +19,7 @@ enum DemoMode {
     static var initialTab: Tab {
         switch screen {
         case "printers": .printers
-        case "passport-tool", "passport-controls", "passport-downloads": .home
+        case "passport-tool", "passport-controls", "passport-downloads", "passport-camera": .home
         case "activity": .activity
         case "settings": .settings
         default: .home
@@ -82,6 +82,12 @@ enum DemoMode {
         case "booklet":
             o.layout = .booklet
             state.open(document())
+        case "scan", "copy":
+            // Three pages from the sample document, the second turned.
+            let doc = document()
+            ScanModel.shared.installDemo(pages: (0..<min(3, doc.pageCount)).map { doc.thumbnail($0, height: 900) })
+        case "web", "web-preview", "text", "text-preview":
+            WebText.demo(screen, state: state)
         case "home-side2":
             // PrintJet was closed while a two-sided job waited for the stack to be turned over.
             state.installDemoBacks(title: "Quarterly report", sheets: 3)
@@ -92,6 +98,9 @@ enum DemoMode {
         if screen == "turnover" { state.job = .turnOver(sheets: 2) }
         if screen == "done" { state.job = .done(ok: true, message: "Both sides printed on HP Smart Tank 580-590 series.") }
     }
+
+    /// The scan screen to open from Home: `-PJScreen scan` or `copy`.
+    static var scanMode: ScanMode? { screen.flatMap(ScanMode.init(rawValue:)) }
 
     /// The Live Activity screens draw the activity instead of the app (LiveActivityGallery).
     static var showsLiveActivity: Bool { screen?.hasPrefix("live-activity") == true }
