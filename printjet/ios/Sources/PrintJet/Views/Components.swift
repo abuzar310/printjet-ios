@@ -71,9 +71,11 @@ struct ActionTile: View {
                 IconBadge(symbol: symbol, size: 44)
                     .padding(.bottom, 10)
                 Text(title).font(.headline).foregroundStyle(.primary)
-                Text(subtitle).font(.footnote).foregroundStyle(.secondary).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                // Two lines rather than a cut-off word; the tiles of a row stay one height.
+                Text(subtitle).font(.footnote).foregroundStyle(.secondary).lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
             }
             .padding(16)
+            .frame(maxHeight: .infinity, alignment: .topLeading)
         }
     }
 }
@@ -113,10 +115,10 @@ extension EmptyStateView where Actions == EmptyView {
 }
 
 extension HistoryEntry {
-    var detail: String {
-        let when = date.formatted(.relative(presentation: .named))
-        return "\(pages) \(pages == 1 ? "page" : "pages") · \(printer) · \(when)"
-    }
+    var detail: String { "\(what) · \(when)" }
+    /// "1 page · HP Smart Tank 580-590 series"
+    var what: String { "\(pages) \(pages == 1 ? "page" : "pages") · \(printer)" }
+    var when: String { date.formatted(.relative(presentation: .named)) }
 }
 
 struct HistoryRow: View {
@@ -130,7 +132,17 @@ struct HistoryRow: View {
                 .foregroundStyle(entry.ok ? Color.ok : Color.red)
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.title).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
-                Text(entry.detail).font(.footnote).foregroundStyle(.secondary).lineLimit(typeSize.isAccessibilitySize ? 4 : 1)
+                if typeSize.isAccessibilitySize {
+                    Text(entry.detail).font(.footnote).foregroundStyle(.secondary).lineLimit(4)
+                } else {
+                    // A long printer name gives up its middle; the time always shows.
+                    HStack(spacing: 0) {
+                        Text(entry.what).lineLimit(1).truncationMode(.middle)
+                        Text(" · \(entry.when)").lineLimit(1).fixedSize()
+                    }
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .accessibilityElement(children: .combine)
+                }
             }
             Spacer(minLength: 0)
         }

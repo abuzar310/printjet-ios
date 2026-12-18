@@ -113,7 +113,7 @@ struct QuickLinks: View {
         (.photos, "photo.on.rectangle", "Photos"),
         (.documents, "doc", "Docs"),
         (.scan, "doc.viewfinder", "Scan"),
-        (.testPage, "slider.horizontal.3", "Test page"),
+        (.testPage, "printer.dotmatrix", "Test page"),
     ]
 
     var body: some View {
@@ -185,10 +185,13 @@ struct PrinterRectangularView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
+            // Long printer names lose the middle, not the model number at the end.
             Label(snapshot.printer, systemImage: snapshot.symbol)
                 .font(.headline)
                 .widgetAccentable()
                 .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .truncationMode(.middle)
             Text(snapshot.statusLabel).font(.subheadline).lineLimit(1)
             if let detail = snapshot.detail {
                 Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)

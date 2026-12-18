@@ -102,8 +102,8 @@ struct IntentSnippetGallery: View {
                 sample(name: "HP Smart Tank 580-590 series", status: PrinterStatus(state: .idle, inks: [
                     InkLevel(name: "Black ink", level: 72, colors: ["#000000"]),
                     InkLevel(name: "Cyan ink", level: 45, colors: ["#00FFFF"]),
-                    InkLevel(name: "Magenta ink", level: 58, colors: ["#FF00FF"]),
-                    InkLevel(name: "Yellow ink", level: 8, colors: ["#FFFF00"], lowMark: 10),
+                    InkLevel(name: "Magenta ink", level: 8, colors: ["#FF00FF"], lowMark: 10),
+                    InkLevel(name: "Yellow ink", level: 63, colors: ["#FFFF00"]),
                 ]))
                 sample(name: "HP DeskJet 2700 series", status: PrinterStatus(state: .stopped, reasons: ["media-empty-error"], inks: [
                     InkLevel(name: "Black Cartridge", level: 30, colors: ["#000000"]),

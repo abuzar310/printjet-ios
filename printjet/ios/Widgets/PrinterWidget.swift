@@ -179,7 +179,7 @@ struct TestPageControl: ControlWidget {
     var body: some ControlWidgetConfiguration {
         StaticControlConfiguration(kind: "app.printjet.ios.control.testpage") {
             ControlWidgetButton(action: WidgetOpenIntent(target: .testPage)) {
-                Label("Test page", systemImage: "slider.horizontal.3")
+                Label("Test page", systemImage: "printer.dotmatrix")
             }
         }
         .displayName("Test page")
