@@ -25,9 +25,14 @@ private struct AppThemeRoot: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .themeAccent(accent)
+            .tint(Probe.has("notint") ? nil : accent.color)
+            .accentColor(Probe.has("notint") ? nil : accent.color)
             .preferredColorScheme(theme.colorScheme)
-            .background(WindowStyler(theme: theme, accent: accent).accessibilityHidden(true))
+            .background {
+                if !Probe.has("nostyler") {
+                    WindowStyler(theme: theme, accent: accent).accessibilityHidden(true)
+                }
+            }
             .onChange(of: accent) {
                 // The widgets draw with the accent where they can read it (ThemeStore).
                 WidgetReload.all()

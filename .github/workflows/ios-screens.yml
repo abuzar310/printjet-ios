@@ -74,23 +74,45 @@ jobs:
             xcrun simctl io "$DEVICE" screenshot "shots/$2.png"
           }
           xcrun simctl ui "$DEVICE" appearance light
-          n=1
-          for s in home passport-tool passport-controls passport-downloads passport printers photos document pages layout sides size paper booklet turnover done share-sheet home-side2 live-activity live-activity-turnover widgets activity settings scan copy intent-check-printer web web-preview text text-preview passport-camera docscan docscan-original printer-ink ipp-sending; do
-            shoot "$s" "$(printf %02d $n)-$s"; n=$((n+1))
-          done
-          # Settings → Appearance, and screens whose theme changes while they're up (ThemeDemo.swift).
-          # Shot in light mode: the -dark ones are dark only if PrintJet's own Dark setting works,
-          # on the print screen's cover and on a sheet over it too.
-          for s in settings-appearance home-accent document-accent-dark pages-accent-dark; do
-            shoot "$s" "$(printf %02d $n)-$s"; n=$((n+1))
-          done
-          xcrun simctl ui "$DEVICE" appearance dark
-          shoot home "$(printf %02d $n)-home-dark"; n=$((n+1))
-          shoot document "$(printf %02d $n)-document-dark"; n=$((n+1))
-          shoot share-sheet "$(printf %02d $n)-share-sheet-dark"; n=$((n+1))
-          shoot docscan "$(printf %02d $n)-docscan-dark"; n=$((n+1))
-          shoot live-activity "$(printf %02d $n)-live-activity-dark"; n=$((n+1))
-          shoot widgets "$(printf %02d $n)-widgets-dark"
+          # PROBE ONLY: which part of Settings > Appearance stops the Settings tab from drawing.
+          probe() {
+            xcrun simctl terminate "$DEVICE" app.printjet.ios 2>/dev/null || true
+            xcrun simctl launch "$DEVICE" app.printjet.ios -PJScreen "$2" -PJProbe "$3"
+            sleep 14
+            xcrun simctl io "$DEVICE" screenshot "shots/$1.png"
+            pid=$(pgrep -x PrintJet | head -1 || true)
+            echo "::group::probe $1 ($2 / $3) pid=$pid"
+            if [ -n "$pid" ]; then
+              ps -o pid,%cpu,time,command -p "$pid" | cut -c1-120
+              if sudo -n sample "$pid" 2 -file "sample-$1.txt" >/dev/null 2>&1 || sample "$pid" 2 -file "sample-$1.txt" >/dev/null 2>&1; then
+                awk '/Sort by top of stack/{f=1} f' "sample-$1.txt" | head -25 | cut -c1-200
+                if [ "$4" = deep ]; then
+                  awk '/Call graph:/{f=1; next} f && /Thread_[0-9]+/{n++} f && n==1 { match($0, /^[ +!:|]*/); d=int(RLENGTH/2); r=substr($0, RLENGTH+1); gsub(/\[0x[0-9a-f,]+\]/, "", r); printf "%d %s\n", d, r }' "sample-$1.txt" | cut -c1-220 | head -900
+                fi
+              else
+                echo "sample failed"
+              fi
+            fi
+            if [ "$4" = deep ]; then
+              xcrun simctl spawn "$DEVICE" log show --last 25s --style compact \
+                --predicate 'process == "PrintJet" AND (messageType == error OR messageType == fault OR eventMessage CONTAINS[c] "cycle")' 2>/dev/null | tail -40 | cut -c1-250
+            fi
+            echo "::endgroup::"
+          }
+          probe 01-full settings x deep
+          probe 02-nocache settings nocache deep
+          probe 03-none settings none
+          probe 04-nocache-none settings nocache,none
+          probe 05-nocache-theme settings nocache,theme
+          probe 06-nocache-accent settings nocache,accent
+          probe 07-nocache-plainpreview settings nocache,plainpreview
+          probe 08-nocache-noenv settings nocache,noenv
+          probe 09-nocache-nomask settings nocache,nomask
+          probe 10-nocache-hstack settings nocache,hstack
+          probe 11-nocache-nostyler settings nocache,nostyler
+          probe 12-nocache-notint settings nocache,notint
+          probe 13-nocache-nofeedback settings nocache,nofeedback
+          probe 14-home home x
           ls -la shots
 
       - uses: actions/upload-artifact@v4

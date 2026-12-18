@@ -11,8 +11,16 @@ struct AppearanceSection: View {
 
     var body: some View {
         Section("Appearance") {
-            ThemeChooser(selection: $theme, accent: accent)
-            AccentChooser(selection: $accent)
+            if Probe.has("none") {
+                Text("Probe: none")
+            } else if Probe.has("theme") {
+                ThemeChooser(selection: $theme, accent: accent)
+            } else if Probe.has("accent") {
+                AccentChooser(selection: $accent)
+            } else {
+                ThemeChooser(selection: $theme, accent: accent)
+                AccentChooser(selection: $accent)
+            }
         }
     }
 }
@@ -37,7 +45,7 @@ private struct ThemeChooser: View {
             }
         }
         .padding(.vertical, 6)
-        .sensoryFeedback(.selection, trigger: selection)
+        .sensoryFeedback(.selection, trigger: Probe.has("nofeedback") ? .system : selection)
     }
 
     private func option(_ mode: ThemeMode, rows: Bool) -> some View {
@@ -83,17 +91,29 @@ private struct ThemePreview: View {
     var selected: Bool
 
     var body: some View {
+        if Probe.has("plainpreview") {
+            RoundedRectangle(cornerRadius: 11).fill(accent.color)
+        } else {
+            real
+        }
+    }
+
+    private var real: some View {
         let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
-        ZStack {
+        return ZStack {
             switch mode {
             case .light: screen(.light)
             case .dark: screen(.dark)
             case .system:
                 screen(.light)
-                screen(.dark).mask {
-                    HStack(spacing: 0) {
-                        Color.clear
-                        Rectangle()
+                if Probe.has("nomask") {
+                    screen(.dark).frame(width: 20)
+                } else {
+                    screen(.dark).mask {
+                        HStack(spacing: 0) {
+                            Color.clear
+                            Rectangle()
+                        }
                     }
                 }
             }
@@ -131,7 +151,7 @@ private struct ThemePreview: View {
         .padding(.horizontal, 5)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(uiColor: .systemGroupedBackground))
-        .environment(\.colorScheme, scheme)
+        .environment(\.colorScheme, Probe.has("noenv") ? .light : scheme)
     }
 
     private func badge(_ size: CGFloat) -> some View {
@@ -153,14 +173,22 @@ private struct AccentChooser: View {
                 Text(selection.name).foregroundStyle(.secondary)
             }
             .accessibilityElement(children: .combine)
-            SwatchRows {
-                ForEach(AccentChoice.allCases) { choice in
-                    swatchButton(choice)
+            if Probe.has("hstack") {
+                HStack(spacing: 0) {
+                    ForEach(AccentChoice.allCases) { choice in
+                        swatchButton(choice)
+                    }
+                }
+            } else {
+                SwatchRows {
+                    ForEach(AccentChoice.allCases) { choice in
+                        swatchButton(choice)
+                    }
                 }
             }
         }
         .padding(.vertical, 6)
-        .sensoryFeedback(.selection, trigger: selection)
+        .sensoryFeedback(.selection, trigger: Probe.has("nofeedback") ? .blue : selection)
     }
 
     private func swatchButton(_ choice: AccentChoice) -> some View {
