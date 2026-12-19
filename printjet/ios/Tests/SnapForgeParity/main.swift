@@ -26,7 +26,7 @@ out["matte"] = (input["matte"] as! [[String: Any]]).map { c -> [Int] in
 }
 out["stats"] = (input["stats"] as! [[String: Any]]).map { c -> [Double] in
     let s = PhotoStats.measure(rgba: bytes(c["px"]), w: (c["w"] as! NSNumber).intValue, h: (c["h"] as! NSNumber).intValue)!
-    return [s.bgStd, s.faceLum]
+    return [s.bgStd ?? -1, s.faceLum]
 }
 out["sheets"] = PassportPreset.all.map { p -> [String: Any] in
     let (l, plan) = SheetLayout.printSheet(cell: p.cell)
@@ -35,12 +35,14 @@ out["sheets"] = PassportPreset.all.map { p -> [String: Any] in
             "sheet": l.origins.flatMap { [Int($0.x), Int($0.y)] }, "marks": m.origins.flatMap { [Int($0.x), Int($0.y)] },
             "tlen": Int(m.markLength), "dims": p.dims, "frame": [Int(p.frame.width), Int(p.frame.height)],
             "single": JPEGFile.singleName(p), "cutname": JPEGFile.cutMarksName(p), "pdfname": JPEGFile.pdfName(p),
-            "sheetinfo": "Fits \(plan.count) photos · \(plan.sizeText) @ 300 DPI"]
+            "sheetinfo": "Fits \(plan.count) photos · \(plan.sizeText) @ 300 DPI", "eye": p.eyeLine]
 }
 out["fit"] = (input["fit"] as! [[String: Any]]).map { c -> [Double] in
     let p = preset(c["preset"]), img = CGSize(width: dbl(c["iw"]), height: dbl(c["ih"]))
     let f = PhotoFit.initial(image: img, frame: p.frame), r = PhotoFit.zoomRange(image: img, frame: p.frame)
-    let face = FaceMarks(eyeX: CGFloat(dbl(c["ex"])), eyeY: CGFloat(dbl(c["ey"])), rY: CGFloat(dbl(c["ey"])), lY: CGFloat(dbl(c["ey"])), chinY: CGFloat(dbl(c["cy"])))
+    // The same head as SnapForge's model gives (eyes to chin / 0.55); parity.js gives SnapForge this eye line.
+    let ey = CGFloat(dbl(c["ey"])), chin = ey + (CGFloat(dbl(c["cy"])) - ey) / 0.55 * Passport.eyesToChin
+    let face = FaceMarks(eyeX: CGFloat(dbl(c["ex"])), eyeY: ey, rY: ey, lY: ey, chinY: chin)
     let a = PhotoFit.autoFit(face: face, preset: p, image: img, frame: p.frame)
     return [f.scale, f.offX, f.offY, r.lowerBound, r.upperBound, a.scale, a.offX, a.offY].map { Double($0) }
 }
@@ -48,7 +50,7 @@ out["checks"] = (input["checks"] as! [[String: Any]]).map { c -> [String] in
     let p = preset(c["preset"])
     let face: FaceMarks? = (c["face"] as? [Any]).map { f in
         let v = f.map { CGFloat(($0 as! NSNumber).doubleValue) }
-        return FaceMarks(eyeX: v[0], eyeY: v[1], rY: v[2], lY: v[3], chinY: v[1] + v[4] * 0.55)
+        return FaceMarks(eyeX: v[0], eyeY: v[1], rY: v[2], lY: v[3], chinY: v[1] + v[4] * Passport.eyesToChin)
     }
     let fit = PhotoFit(scale: CGFloat(dbl(c["scale"])), offX: CGFloat(dbl(c["offX"])), offY: CGFloat(dbl(c["offY"])))
     let st = c["stats"] as! [Any]

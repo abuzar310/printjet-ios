@@ -35,6 +35,8 @@ struct IppPrinterInfo: Hashable {
     var pwgResolutions: [Int]
     var pwgTypes: [String]
     var markers: [PrinterMarker]
+    /// operations-supported, as operation ids.
+    var operations: [Int]
 
     init(_ r: IppResponse) {
         name = r.string("printer-name")
@@ -55,6 +57,7 @@ struct IppPrinterInfo: Hashable {
             return nil
         }
         pwgTypes = r.strings("pwg-raster-document-type-supported")
+        operations = r.ints("operations-supported")
 
         let names = r.strings("marker-names"), levels = r.ints("marker-levels")
         let colors = r.strings("marker-colors"), types = r.strings("marker-types")
@@ -69,6 +72,12 @@ struct IppPrinterInfo: Hashable {
                 type: i < types.count ? types[i] : nil,
                 lowLevel: i < lows.count && lows[i] >= 0 ? lows[i] : nil)
         }
+    }
+
+    /// Create-Job and Send-Document (every IPP Everywhere printer has them): the job is created
+    /// first, so its job-id is known before the pages go out and Cancel can name it mid-upload.
+    var createsJobs: Bool {
+        operations.contains(Int(IppOperation.createJob.rawValue)) && operations.contains(Int(IppOperation.sendDocument.rawValue))
     }
 
     /// "#00FFFF#FF00FF#FFFF00" -> three colours; "none" or anything else -> none.
@@ -184,7 +193,7 @@ struct RasterChoice: Equatable {
 // MARK: - Addresses
 
 /// One place to send IPP over plain HTTP: http://host:port/path, named ipp://host:port/path.
-struct IppEndpoint: Hashable {
+struct IppEndpoint: Hashable, Codable {
     var httpURL: URL
     var printerURI: String
 
@@ -284,10 +293,52 @@ extension IppRequest {
     static func job(_ op: IppOperation, endpoint: IppEndpoint, format: DirectFormat, title: String,
                     settings: IppJobSettings, version: UInt16 = 0x0101) -> IppRequest {
         var r = IppRequest(op, printerURI: endpoint.printerURI, version: version)
-        let name = title.trimmingCharacters(in: .whitespaces).isEmpty ? "PrintJet job" : title
-        r.string(IppTag.name, "job-name", String(name.prefix(255)))
+        r.string(IppTag.name, "job-name", jobName(title))
         r.string(IppTag.mimeType, "document-format", format.rawValue)
         settings.add(to: &r)
+        return r
+    }
+
+    /// The job-name PrintJet sends for [title] (also how Cancel finds the job in Get-Jobs).
+    static func jobName(_ title: String) -> String {
+        let name = title.trimmingCharacters(in: .whitespaces).isEmpty ? "PrintJet job" : title
+        return String(name.prefix(255))
+    }
+
+    /// Create-Job (RFC 8011 §4.2.4): the job and its settings, without the document, so the
+    /// printer gives its job-id before any page is sent. No document-format here: that goes
+    /// with the document.
+    static func createJob(_ endpoint: IppEndpoint, title: String, settings: IppJobSettings,
+                          version: UInt16 = 0x0101) -> IppRequest {
+        var r = IppRequest(.createJob, printerURI: endpoint.printerURI, version: version)
+        r.string(IppTag.name, "job-name", jobName(title))
+        settings.add(to: &r)
+        return r
+    }
+
+    /// Send-Document (RFC 8011 §4.3.1): the job's one and last document follows these
+    /// attributes. Written before Create-Job answers with [jobID] 0; the real id goes over
+    /// [jobIDValueOffset].
+    static func sendDocument(_ endpoint: IppEndpoint, jobID: Int, format: DirectFormat,
+                             version: UInt16 = 0x0101) -> IppRequest {
+        var r = IppRequest(.sendDocument, printerURI: endpoint.printerURI, jobID: jobID, version: version)
+        r.string(IppTag.mimeType, "document-format", format.rawValue)
+        r.boolean("last-document", true)
+        return r
+    }
+
+    /// Cancel-Job (RFC 8011 §4.3.3), as the user who sent it.
+    static func cancelJob(_ endpoint: IppEndpoint, jobID: Int, version: UInt16 = 0x0101) -> IppRequest {
+        IppRequest(.cancelJob, printerURI: endpoint.printerURI, jobID: jobID, version: version)
+    }
+
+    /// Get-Jobs (RFC 8011 §4.2.6): PrintJet's jobs the printer hasn't finished, to find one whose
+    /// upload was stopped before the printer named it.
+    static func getJobs(_ endpoint: IppEndpoint, version: UInt16 = 0x0101) -> IppRequest {
+        var r = IppRequest(.getJobs, printerURI: endpoint.printerURI, version: version)
+        r.string(IppTag.keyword, "which-jobs", "not-completed")
+        r.boolean("my-jobs", true)
+        r.keywords("requested-attributes", ["job-id", "job-name", "job-state", "job-originating-user-name"])
         return r
     }
 
@@ -299,14 +350,15 @@ extension IppRequest {
             "color-supported", "sides-supported", "print-color-mode-supported", "media-supported",
             "urf-supported", "pwg-raster-document-resolution-supported", "pwg-raster-document-type-supported",
             "marker-names", "marker-levels", "marker-colors", "marker-types", "marker-low-levels",
+            "operations-supported",
         ])
         return r
     }
 
     static func jobAttributes(_ endpoint: IppEndpoint, jobID: Int, version: UInt16 = 0x0101) -> IppRequest {
-        var r = IppRequest(.getJobAttributes, printerURI: endpoint.printerURI, version: version)
-        r.integer("job-id", Int32(clamping: jobID))
-        r.keywords("requested-attributes", ["job-state", "job-state-reasons", "job-impressions-completed"])
+        var r = IppRequest(.getJobAttributes, printerURI: endpoint.printerURI, jobID: jobID, version: version)
+        r.keywords("requested-attributes", ["job-state", "job-state-reasons", "job-impressions-completed",
+                                            "job-media-sheets-completed"])
         return r
     }
 }
@@ -345,4 +397,31 @@ enum IppJobState {
     }
 
     static func isFinal(_ state: Int) -> Bool { state >= 7 }
+}
+
+extension IppResponse {
+    /**
+     Get-Jobs: the newest unfinished job PrintJet sent as [name] (printers may shorten names).
+     A job that says it is someone else's, or has another name, is never picked; one with neither
+     a name nor an owner can't be told apart, so it isn't either. Nor is job [after] (the one
+     PrintJet sent before, which may still be printing the same document) or an older one.
+     */
+    func newestJob(named name: String, user: String = "PrintJet", after: Int? = nil) -> Int? {
+        var best: Int?
+        for job in jobs {
+            guard let id = job["job-id"]?.first?.intValue else { continue }
+            if let after, id <= after { continue }
+            if let state = job["job-state"]?.first?.intValue, IppJobState.isFinal(state) { continue }
+            let jobName = job["job-name"]?.first?.stringValue ?? ""
+            let owner = job["job-originating-user-name"]?.first?.stringValue ?? ""
+            if !owner.isEmpty, owner != user { continue }
+            if jobName.isEmpty {
+                if owner.isEmpty { continue }
+            } else if !(jobName == name || name.hasPrefix(jobName) || jobName.hasPrefix(name)) {
+                continue
+            }
+            if best.map({ id > $0 }) ?? true { best = id }
+        }
+        return best
+    }
 }

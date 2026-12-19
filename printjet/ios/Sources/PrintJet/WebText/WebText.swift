@@ -155,7 +155,9 @@ final class WebText: ObservableObject {
                 shared.composer = .text("")
             }
         case "text-preview":
-            let data = TextPages.pdf(sample, fontSize: 14, margins: TextPages.Margins.normal.points, paper: Paper.a4.size)
+            // The Text screen's own default size, as the real path lays it out.
+            let size = CGFloat(UserDefaults.standard.object(forKey: TextComposer.sizeKey) as? Int ?? TextPages.defaultFontSize)
+            let data = TextPages.pdf(sample, fontSize: size, margins: TextPages.Margins.normal.points, paper: Paper.a4.size)
             state.open(PrintDocument.pdf(data, title: TextPages.title(for: sample)))
         case "web-preview":
             Task {
@@ -189,7 +191,7 @@ private struct WebTextSheets: ViewModifier {
                 }
             }
             .environmentObject(state)
-            .tint(.brand)
+            .themedPresentation()
         }
     }
 }

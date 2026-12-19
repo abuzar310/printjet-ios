@@ -9,6 +9,7 @@ import Network
  1. Bonjour: browse `_ipp._tcp` and `_ipps._tcp` for about two seconds (the printer the widget is
     set to, else the first one found). An IP address typed into the widget's settings skips this.
  2. IPP Get-Printer-Attributes: state, its reasons, and the marker (ink) names, levels and colours.
+    Always plain IPP: a printer that offers only IPPS is asked on port 631 (plainIPP).
  3. IPP Get-Jobs: the job printing or waiting, else the last finished one. The printer's own list,
     so jobs from other phones and computers count too.
 
@@ -58,7 +59,7 @@ enum PrinterProbe {
                         guard case let .service(name, _, _, _) = result.endpoint else { continue }
                         var path = "ipp/print"
                         if case let .bonjour(txt) = result.metadata, let rp = txt["rp"], !rp.isEmpty { path = rp }
-                        // Plain IPP wins: no certificate to deal with.
+                        // Plain IPP wins: an IPPS-only printer is asked on its port 631 (plainIPP).
                         if let have = found[name], !have.tls { continue }
                         found[name] = Target(name: name, endpoint: result.endpoint, tls: tls, path: path)
                     }
@@ -96,11 +97,13 @@ enum PrinterProbe {
     // MARK: - Asking it
 
     /// The printer's state, ink and jobs. Throws when it doesn't answer.
-    static func snapshot(of target: Target, displayName: String) async throws -> PrinterSnapshot {
+    static func snapshot(of found: Target, displayName: String) async throws -> PrinterSnapshot {
+        let target = try await plainIPP(found)
         let attrs = try await ipp(target, operation: 0x000B, attributes: [
             .keyword("requested-attributes", [
                 "printer-state", "printer-state-reasons", "printer-state-message", "printer-info",
                 "printer-make-and-model", "marker-names", "marker-levels", "marker-colors", "marker-low-levels",
+                "marker-types",
             ]),
         ])
         guard let printer = attrs.first(where: { $0.tag == 0x04 })?.values else { throw Failure.bad }
@@ -122,10 +125,12 @@ enum PrinterProbe {
         let levels = (printer["marker-levels"] ?? []).compactMap(\.int)
         let colors = (printer["marker-colors"] ?? []).compactMap(\.string)
         let lows = (printer["marker-low-levels"] ?? []).compactMap(\.int)
-        for (i, name) in names.enumerated() where i < levels.count && (0...100).contains(levels[i]) {
-            // Negative levels mean "unknown" or "some left" (RFC 3805); those aren't shown.
-            let low = i < lows.count ? levels[i] <= lows[i] : levels[i] <= 10
-            snap.inks.append(.init(name: inkName(name), level: levels[i], color: i < colors.count ? colors[i] : nil, isLow: low))
+        let types = (printer["marker-types"] ?? []).compactMap(\.string)
+        // Ink and toner, named as in the app; waste boxes left out. Negative levels mean
+        // "unknown" or "some left" (RFC 3805): kept, and drawn without an amount (InkUnknownBar).
+        for ink in InkSupply.widgetSupplies(names: names, levels: levels, colors: colors, types: types, lows: lows) {
+            snap.inks.append(.init(name: ink.name, level: ink.level, color: ink.color, isLow: ink.isLow,
+                                   toner: ink.kind == .toner ? true : nil))
         }
 
         if case let (found, processing)? = try? await job(of: target) {
@@ -181,24 +186,55 @@ enum PrinterProbe {
         }
     }
 
-    /// "Cyan ink" and "black cartridge" read as "Cyan" and "Black".
-    private static func inkName(_ name: String) -> String {
-        var n = name
-        for word in [" ink", " Ink", " cartridge", " Cartridge", " toner", " Toner", " Cartridges"] {
-            n = n.replacingOccurrences(of: word, with: "")
-        }
-        n = n.trimmingCharacters(in: .whitespaces)
-        return n.prefix(1).uppercased() + n.dropFirst()
-    }
-
     // MARK: - IPP over HTTP
 
-    /// Sends one IPP request and returns its attribute groups.
+    /**
+     Where to ask [target] over plain IPP. A printer that advertises only IPPS is asked at the same
+     address on port 631, as the app does (IppEndpoint.candidates): printers' certificates are
+     self-signed, and PrintJet never trusts every certificate (HANDBOOK §8). Its service is opened
+     over TCP once, only to learn that address.
+     */
+    static func plainIPP(_ target: Target) async throws -> Target {
+        guard target.tls else { return target }
+        let host: NWEndpoint.Host = try await withCheckedThrowingContinuation { done in
+            let queue = DispatchQueue(label: "printjet.widget.resolve")
+            let connection = NWConnection(to: target.endpoint, using: .tcp)
+            var finished = false
+            func finish(_ result: Result<NWEndpoint.Host, Error>) {
+                guard !finished else { return }
+                finished = true
+                connection.stateUpdateHandler = nil
+                connection.cancel()
+                done.resume(with: result)
+            }
+            connection.stateUpdateHandler = { state in
+                switch state {
+                case .ready:
+                    if case let .hostPort(host, _)? = connection.currentPath?.remoteEndpoint {
+                        finish(.success(host))
+                    } else {
+                        finish(.failure(Failure.bad))
+                    }
+                case .failed, .cancelled:
+                    finish(.failure(Failure.bad))
+                case let .waiting(error):
+                    if case .posix = error { finish(.failure(Failure.bad)) }
+                default:
+                    break
+                }
+            }
+            connection.start(queue: queue)
+            queue.asyncAfter(deadline: .now() + 3) { finish(.failure(Failure.timeout)) }
+        }
+        return Target(name: target.name, endpoint: .hostPort(host: host, port: 631), tls: false, path: target.path)
+    }
+
+    /// Sends one IPP request over plain HTTP (see plainIPP) and returns its attribute groups.
     static func ipp(_ target: Target, operation: UInt16, attributes: [IPP.Attribute], timeout: Double = 4) async throws -> [IPP.Group] {
-        let connection = NWConnection(to: target.endpoint, using: parameters(tls: target.tls))
+        let connection = NWConnection(to: target.endpoint, using: .tcp)
         let http = HTTPExchange(connection: connection, timeout: timeout)
         return try await http.run { host in
-            let uri = "\(target.tls ? "ipps" : "ipp")://\(host)/\(target.path)"
+            let uri = "ipp://\(host)/\(target.path)"
             let body = IPP.request(operation: operation, printerURI: uri, attributes: attributes)
             var head = "POST /\(target.path) HTTP/1.1\r\n"
             head += "Host: \(host)\r\n"
@@ -211,14 +247,6 @@ enum PrinterProbe {
         }
     }
 
-    private static func parameters(tls: Bool) -> NWParameters {
-        guard tls else { return .tcp }
-        let options = NWProtocolTLS.Options()
-        // Printers use self-signed certificates; this only reads their status.
-        sec_protocol_options_set_verify_block(options.securityProtocolOptions, { _, _, complete in complete(true) },
-                                              DispatchQueue(label: "printjet.widget.tls"))
-        return NWParameters(tls: options, tcp: .init())
-    }
 }
 
 /// One HTTP request and response over an NWConnection, with a deadline. HTTP by hand because a

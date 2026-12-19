@@ -41,9 +41,27 @@ jobs:
           brew install xcodegen
           ./make-xcode-project.sh
 
+      - name: Ink checks
+        working-directory: printjet/ios
+        run: ./Tests/run-ink-checks.sh
+
+      - name: Address checks
+        working-directory: printjet/ios
+        run: ./Tests/run-address-checks.sh
+
       - name: Scan (eSCL) checks
         working-directory: printjet/ios
         run: ./Tests/run-scan-checks.sh
+
+      # Which pages print, n-up, booklets, photo sizes, copies and two-sided (Imposition.swift).
+      - name: Page layout checks
+        working-directory: printjet/ios
+        run: ./Tests/run-imposition-checks.sh
+
+      # IPP requests (Print-Job, Create-Job, Send-Document, Cancel-Job, Get-Jobs) and responses,
+      # and the raster encoders: plain swiftc, a few seconds.
+      - name: IPP checks
+        run: printjet/ios/Tests/IppChecks/run.sh
 
       - name: Build for iPhone
         working-directory: printjet/ios

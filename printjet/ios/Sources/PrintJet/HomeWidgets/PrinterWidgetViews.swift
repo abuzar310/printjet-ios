@@ -8,8 +8,9 @@ import WidgetKit
  background with containerBackground, the gallery a rounded tile.
  */
 enum WidgetLook {
-    /// PrintJet blue, the app's Color.brand (#1F5EDC).
-    static let brand = Color(red: 0x1F / 255, green: 0x5E / 255, blue: 0xDC / 255)
+    /// The app's accent colour (Color.brand), in the widget's light or dark. The extension can
+    /// only read it through an App Group (ThemeStore), so on the Home Screen it is Blue for now.
+    static var brand: Color { AccentChoice.current.color }
     static let ok = Color(red: 0.11, green: 0.5, blue: 0.23)
 
     static func tint(_ status: PrinterSnapshot.Status) -> Color {
@@ -76,34 +77,36 @@ struct PrinterStatusBlock: View {
     }
 }
 
-/// One thin bar per ink, filled to its level.
+/// One thin bar per ink, filled to its level in the ink's own colour, black with a hairline so
+/// it shows on a dark widget (InkLevelBar, Views/InkViews.swift, as in the app). An ink the
+/// printer can't measure gets its dot on a dashed track (InkUnknownBar) instead.
 struct InkBars: View {
     var inks: [PrinterSnapshot.Ink]
-    @Environment(\.colorScheme) private var scheme
-
-    /// Black ink drawn black vanishes on a dark widget: there it is drawn light.
-    private func fill(_ ink: PrinterSnapshot.Ink) -> Color {
-        let dark = (ink.color ?? "").uppercased().hasPrefix("#000") || ink.color == nil && ink.name.lowercased().contains("black")
-        return dark && scheme == .dark ? Color(white: 0.88) : WidgetLook.ink(ink.color)
-    }
 
     var body: some View {
         HStack(spacing: 4) {
-            ForEach(Array(inks.prefix(6).enumerated()), id: \.offset) { _, ink in
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.primary.opacity(0.1))
-                        Capsule()
-                            .fill(fill(ink))
-                            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.15), lineWidth: 0.5))
-                            .frame(width: max(4, geo.size.width * CGFloat(min(max(ink.level, 0), 100)) / 100))
-                    }
-                }
-                .frame(height: 5)
-                .accessibilityElement()
-                .accessibilityLabel("\(ink.name) \(ink.level) percent")
+            ForEach(Array(inks.prefix(6).enumerated()), id: \.offset) { _, ink in InkSlot(ink: ink) }
+        }
+    }
+}
+
+private struct InkSlot: View {
+    var ink: PrinterSnapshot.Ink
+
+    var body: some View {
+        // A three-colour cartridge's "#00FFFF#FF00FF#FFFF00" is three colours, as in the app.
+        let colors = InkSupply.colors(ink.color, name: ink.name)
+        let level = InkSupply.Level(raw: ink.level)
+        let kind: InkSupply.Kind = ink.toner == true ? .toner : .ink
+        Group {
+            if let percent = level.percent {
+                InkLevelBar(level: percent, colors: colors, height: 5)
+            } else {
+                InkUnknownBar(colors: colors, height: 5)
             }
         }
+        .accessibilityElement()
+        .accessibilityLabel("\(InkSupply.spokenName(ink.name, kind: kind)), \(level.spoken(kind))")
     }
 }
 
@@ -113,7 +116,7 @@ struct QuickLinks: View {
         (.photos, "photo.on.rectangle", "Photos"),
         (.documents, "doc", "Docs"),
         (.scan, "doc.viewfinder", "Scan"),
-        (.testPage, "slider.horizontal.3", "Test page"),
+        (.testPage, "printer.dotmatrix", "Test page"),
     ]
 
     var body: some View {
@@ -184,17 +187,44 @@ struct PrinterRectangularView: View {
     var snapshot: PrinterSnapshot
 
     var body: some View {
+        // A long printer name takes a second line so its model number shows. Most names need it
+        // at this width, so the detail (a low ink, the job) then joins the status line rather
+        // than going: "Ready · Magenta ink low".
+        ViewThatFits(in: .vertical) {
+            lines(detailOwnLine: true)
+            lines(detailOwnLine: false)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        // VoiceOver hears the same phrases whichever layout fits, not the "·" of the joined line.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([snapshot.printer, snapshot.statusLabel, snapshot.detail].compactMap { $0 }.joined(separator: ", "))
+    }
+
+    private func lines(detailOwnLine: Bool) -> some View {
         VStack(alignment: .leading, spacing: 1) {
-            Label(snapshot.printer, systemImage: snapshot.symbol)
-                .font(.headline)
-                .widgetAccentable()
-                .lineLimit(1)
-            Text(snapshot.statusLabel).font(.subheadline).lineLimit(1)
-            if let detail = snapshot.detail {
-                Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: snapshot.symbol).accessibilityHidden(true)
+                Text(snapshot.printer).lineLimit(2).minimumScaleFactor(0.8)
+            }
+            .font(.headline)
+            .widgetAccentable()
+            if detailOwnLine {
+                Text(snapshot.statusLabel).font(.subheadline).lineLimit(1)
+                if let detail = snapshot.detail {
+                    Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+            } else {
+                statusAndDetail.lineLimit(1)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The status, then the detail in the detail line's smaller grey type.
+    private var statusAndDetail: Text {
+        let status = Text(snapshot.statusLabel).font(.subheadline)
+        guard let detail = snapshot.detail else { return status }
+        return status + Text(" · " + detail).font(.caption).foregroundStyle(.secondary)
     }
 }
 

@@ -8,6 +8,10 @@ struct AddressCheck: Hashable {
     var url: URL
     var ok: Bool
     var date: Date
+    /// Why it didn't answer, when known ("timed out after 4 s").
+    var detail: String? = nil
+    /// False for an address not asked because an earlier one answered.
+    var tried = true
 }
 
 /// A printer found with Bonjour or added by IP address.
@@ -352,6 +356,8 @@ struct HistoryEntry: Identifiable, Codable {
     var date: Date
     var ok: Bool
     var message: String
+    /// Stopped with Cancel print (then [ok] is false).
+    var cancelled: Bool? = nil
 }
 
 enum Readiness {
@@ -375,4 +381,7 @@ enum JobStage: Equatable {
     /// Two-sided by hand: the fronts are out; waiting for the stack to be turned over.
     case turnOver(sheets: Int)
     case done(ok: Bool, message: String)
+    /// Stopped with Cancel print. [side]: the side that was stopped (0 when only side 2, not yet
+    /// sent, was dropped), of [of]; [message] says what happened at the printer.
+    case cancelled(side: Int, of: Int, message: String)
 }

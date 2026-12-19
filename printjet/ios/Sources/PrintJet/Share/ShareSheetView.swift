@@ -4,6 +4,8 @@ import SwiftUI
 struct ShareSheetView: View {
     @ObservedObject var job: ShareJob
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// Cancel print asks first.
+    @State private var confirmCancel = false
 
     var body: some View {
         NavigationStack {
@@ -12,13 +14,24 @@ struct ShareSheetView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Cancel") { job.cancel() }
-                            .disabled(job.phase == .sending)
+                        // While sending: Cancel print, after asking. Otherwise: close the sheet.
+                        Button("Cancel") {
+                            if job.phase == .sending { confirmCancel = true } else { job.cancel() }
+                        }
                     }
                 }
         }
-        .tint(.brand)
+        // The extension can't read the app's settings (no App Group, see ThemeStore), so this is
+        // Blue there; in the app's screenshot mode it is the app's accent.
+        .themeAccent(.current)
         .sensoryFeedback(.success, trigger: isSent)
+        .sensoryFeedback(.warning, trigger: isCancelled) { _, now in now }
+        .alert("Cancel this print?", isPresented: $confirmCancel) {
+            Button("Keep printing", role: .cancel) {}
+            Button("Cancel print", role: .destructive) { job.cancelPrint() }
+        } message: {
+            Text("If AirPrint already has the job, iOS won't let PrintJet stop it.")
+        }
         .alert("Couldn't print", isPresented: Binding(
             get: { job.error != nil },
             set: { if !$0 { job.error = nil } }
@@ -30,6 +43,7 @@ struct ShareSheetView: View {
     }
 
     private var isSent: Bool { if case .sent = job.phase { true } else { false } }
+    private var isCancelled: Bool { if case .cancelled = job.phase { true } else { false } }
 
     @ViewBuilder
     private var content: some View {
@@ -59,6 +73,23 @@ struct ShareSheetView: View {
             .padding(32)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.page)
+        case .cancelled(let message):
+            VStack(spacing: 10) {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 52))
+                    .foregroundStyle(.secondary)
+                Text("Print cancelled").font(.headline)
+                Text(message).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                HStack(spacing: 12) {
+                    Button("Print again") { job.printAgain() }.secondaryActionStyle()
+                    Button("Close") { job.cancel() }.primaryActionStyle()
+                }
+                .controlSize(.large)
+                .padding(.top, 12)
+            }
+            .padding(32)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.page)
         case .ready, .sending:
             form
         }
@@ -77,10 +108,20 @@ struct ShareSheetView: View {
                     }
                     Divider().padding(.leading, 52)
                     row("doc", "Paper") {
-                        Picker("Paper", selection: $job.options.paper) {
-                            ForEach(Paper.allCases) { Text($0.label).tag($0) }
+                        // A menu with a plain label: a menu-style Picker adds a trailing inset, so
+                        // its value stopped short of the stepper and the Colour control above and below.
+                        Menu {
+                            Picker("Paper", selection: $job.options.paper) {
+                                ForEach(Paper.allCases) { Text($0.label).tag($0) }
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(job.options.paper.label)
+                                Image(systemName: "chevron.up.chevron.down").imageScale(.small)
+                            }
                         }
-                        .labelsHidden()
+                        .accessibilityLabel("Paper")
+                        .accessibilityValue(job.options.paper.label)
                     }
                     Divider().padding(.leading, 52)
                     row("paintpalette", "Colour") {
@@ -170,22 +211,27 @@ struct ShareSheetView: View {
                     .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Button {
-                if job.printer == nil { job.choosePrinter() } else { job.print() }
-            } label: {
-                Group {
-                    if sending {
-                        ProgressView().padding(.horizontal, 18)
-                    } else {
-                        Label(job.printer == nil ? "Choose printer" : "Print", systemImage: "printer")
-                            .padding(.horizontal, 6)
-                    }
+            if sending {
+                // In thumb reach while the job goes out.
+                ProgressView()
+                Button(role: .destructive) { confirmCancel = true } label: {
+                    Text("Cancel").font(.headline).padding(.horizontal, 6)
                 }
-                .font(.headline)
+                .buttonStyle(.bordered)
+                .tint(.red)
+                .controlSize(.large)
+            } else {
+                Button {
+                    if job.printer == nil { job.choosePrinter() } else { job.print() }
+                } label: {
+                    Label(job.printer == nil ? "Choose printer" : "Print", systemImage: "printer")
+                        .padding(.horizontal, 6)
+                        .font(.headline)
+                }
+                .primaryActionStyle()
+                .controlSize(.large)
+                .disabled(job.sheets == 0)
             }
-            .primaryActionStyle()
-            .controlSize(.large)
-            .disabled(sending || job.sheets == 0)
         }
         .animation(.snappy, value: job.sheets)
         .padding(.horizontal, 16)

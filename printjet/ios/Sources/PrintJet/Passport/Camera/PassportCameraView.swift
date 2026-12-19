@@ -83,7 +83,8 @@ struct PassportCameraView: View {
             .tint(.white)
             .accessibilityLabel("Close camera")
 
-            Text(preset.label)
+            // "India — 35 × 45 mm": the size, without the form's pixel note that didn't fit.
+            Text(preset.label.components(separatedBy: " (").first ?? preset.label)
                 .font(.footnote)
                 .foregroundStyle(.white.opacity(0.8))
                 .lineLimit(1)

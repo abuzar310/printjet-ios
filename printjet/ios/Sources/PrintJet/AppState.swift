@@ -110,38 +110,31 @@ final class AppState: ObservableObject {
     }
 
     /**
-     Asks the printer whether it is there, at each of its addresses in turn (its Bonjour name, its
-     other Bonjour service, its IP address) until one answers; jobs then go to that address.
-     While the chosen printer doesn't answer, it is asked again every 15 seconds.
-     [showChecking] shows "Checking…" meanwhile, for a check the user asked for.
+     Asks the printer whether it is there, at each of its addresses in turn until one answers
+     (the one that answered last time first, a few seconds each: PrinterAddresses.swift);
+     jobs then go to that address. While the chosen printer doesn't answer, it is asked again
+     every 15 seconds. [showChecking] shows "Checking…" meanwhile, for a check the user asked for.
      */
     func checkReachable(_ p: Printer? = nil, showChecking: Bool = false) {
         guard let p = p ?? selected, !checking.contains(p.id) else { return }
+        if DemoMode.isOn { lastCheck[p.id] = PrinterAddresses.demo(p); printURL[p.id] = lastCheck[p.id]?.first(where: \.ok)?.url; return }
         checking.insert(p.id)
         if showChecking { reachable[p.id] = nil }
         Task { @MainActor in
-            var tried: [AddressCheck] = []
-            var answered: URL?
-            for url in p.allURLs {
-                let ok = await Self.contact(url)
-                tried.append(AddressCheck(url: url, ok: ok, date: Date()))
-                if ok { answered = url; break }
-            }
+            // The printer as discovery knows it now: its host name and IP arrive after its name.
+            let current = { [weak self] in self?.printers.first { $0.id == p.id } ?? p }
+            let result = await PrinterAddresses.check(first: printURL[p.id] ?? PrinterAddresses.remembered(p.id), addresses: { current().allURLs })
+            let tried = result.tried
+            var answered = result.answered
             // AirPrint's lookup can miss a printer that answers IPP at its IP address (the
             // Android app prints to it there): ask over IPP before calling it not responding.
-            if answered == nil, let found = await IppCenter.shared.refresh(p) { answered = found.endpoint.ippURL }
+            if answered == nil, let found = await IppCenter.shared.refresh(current()) { answered = found.endpoint.ippURL }
             checking.remove(p.id)
             lastCheck[p.id] = tried
-            if let answered { printURL[p.id] = answered }
+            if let answered { printURL[p.id] = answered; PrinterAddresses.remember(answered, for: p.id) }
             reachable[p.id] = answered != nil
-            NSLog("PrintJet: %@ %@", p.name, tried.map { "\($0.url.absoluteString) \($0.ok ? "answered" : "no answer")" }.joined(separator: ", "))
+            NSLog("PrintJet: %@ %@", p.name, tried.map { "\($0.url.absoluteString) \(PrinterAddresses.outcome($0))" }.joined(separator: ", "))
             scheduleRetry()
-        }
-    }
-
-    private static func contact(_ url: URL) async -> Bool {
-        await withCheckedContinuation { done in
-            UIPrinter(url: url).contactPrinter { ok in done.resume(returning: ok) }
         }
     }
 
@@ -178,6 +171,9 @@ final class AppState: ObservableObject {
     func open(_ doc: PrintDocument?) {
         if let doc {
             selectedPages = Set(0..<doc.pageCount)
+            // Ticked pages, a range or odd/even were chosen for the last document (and are
+            // remembered with the settings): a new one starts with all of its own pages.
+            if options.pageSet != .all { options.pageSet = .all }
             document = doc
         } else {
             openError = "PrintJet can't open that file. It prints PDFs and pictures."
@@ -255,6 +251,11 @@ final class AppState: ObservableObject {
                                                  sheets: info.sheets, message: message))
             PrintActivityController.releaseBackground()
             activityJob = nil
+        case let .cancelled(_, _, message)?:
+            PrintActivityController.finish(State(stage: .cancelled, side: info.side, sides: info.sides,
+                                                 sheets: info.sheets, message: message), keep: 5 * 60)
+            PrintActivityController.releaseBackground()
+            activityJob = nil
         case nil:
             PrintActivityController.endNow()
             PrintActivityController.releaseBackground()
@@ -285,6 +286,13 @@ final class AppState: ObservableObject {
     /// Pages ticked in the page picker when Pages is "Selected".
     @Published var selectedPages: Set<Int> = []
 
+    /// The running job's work (drawing its pages, then sending), so Cancel can stop it.
+    private var work: Task<Void, Never>?
+    /// Cancel print was confirmed and the job is stopping.
+    @Published private(set) var cancelling = false
+    /// The last job's history entry, which Cancel marks when it stops a job after it was sent.
+    private var lastEntryID: UUID?
+
     func print() {
         guard let doc = document, let printer = selected else { return }
         let options = self.options
@@ -301,37 +309,63 @@ final class AppState: ObservableObject {
         PrintActivityController.start(title: doc.title, printer: printer.name,
                                       state: .init(stage: .preparing, side: 1, sides: sides, sheets: sheets))
         PrintActivityController.holdBackground()
+        IppCenter.shared.beginJob()
+        cancelling = false
         job = .preparing
-        Task { @MainActor in
+        let part: StopReport.Part = plan.isManual ? .sideOne : .whole
+        // Cancel print stops the drawing (this task is cancelled) or the sending (IppCenter.cancel).
+        work = Task { @MainActor in
             // Drawn off the main thread, a page at a time, straight to files.
             let first = Self.jobFile()
             do {
                 try await doc.writePDF(faces: plan.passes[0], options: options, to: first)
             } catch {
+                if cancelling {
+                    return finishCancelled(StopReport(kind: .nothingSent), part: part, sheets: sheets, sides: sides,
+                                           title: doc.title, pages: pages, printer: printer)
+                }
                 finish(ok: false, message: "Couldn't prepare the pages: \(error.localizedDescription)",
                        title: doc.title, pages: pages, printer: printer)
                 return
             }
-            if plan.isManual {
+            if plan.isManual && !cancelling {
                 do {
                     try await doc.writePDF(faces: plan.passes[1], options: options, to: Self.backsFile)
                     // The address that answered, for sending side 2 after a relaunch.
                     pendingBacks = PendingBacks(title: doc.title, photos: doc.isPhotos, printer: target(printer), options: options,
                                                 pages: pages, sheets: sheets)
                 } catch {
-                    finish(ok: false, message: "Couldn't keep side 2 for later: \(error.localizedDescription)",
-                           title: doc.title, pages: pages, printer: printer)
-                    return
+                    if !cancelling {
+                        finish(ok: false, message: "Couldn't keep side 2 for later: \(error.localizedDescription)",
+                               title: doc.title, pages: pages, printer: printer)
+                        return
+                    }
                 }
             }
+            if cancelling {
+                pendingBacks = nil
+                return finishCancelled(StopReport(kind: .nothingSent), part: part, sheets: sheets, sides: sides,
+                                       title: doc.title, pages: pages, printer: printer)
+            }
             job = .sending(side: 1, of: sides)
-            let (ok, message) = await send(first, title: doc.title, photos: doc.isPhotos, options: options,
-                                           duplex: plan.printerDuplex, printer: printer)
-            if ok && plan.isManual {
-                job = .turnOver(sheets: sheets)
-            } else {
-                if plan.isManual { pendingBacks = nil }
-                finish(ok: ok, message: message, title: doc.title, pages: pages, printer: printer)
+            let result = await send(first, title: doc.title, photos: doc.isPhotos, options: options,
+                                    duplex: plan.printerDuplex, printer: printer)
+            switch result {
+            case .cancelled(let report):
+                pendingBacks = nil
+                finishCancelled(report, part: part, sheets: sheets, sides: sides, title: doc.title, pages: pages, printer: printer)
+            case let .finished(ok, message):
+                if ok && cancelling {
+                    // Cancel came just as the last of it went out: the printer is asked to stop it.
+                    pendingBacks = nil
+                    let report = await stopSent()
+                    finishCancelled(report, part: part, sheets: sheets, sides: sides, title: doc.title, pages: pages, printer: printer)
+                } else if ok && plan.isManual {
+                    job = .turnOver(sheets: sheets)
+                } else {
+                    if plan.isManual { pendingBacks = nil }
+                    finish(ok: ok, message: message, title: doc.title, pages: pages, printer: printer)
+                }
             }
         }
     }
@@ -345,7 +379,7 @@ final class AppState: ObservableObject {
     }
 
     /// Direct IPP first, then AirPrint (IPP/DirectPrint.swift).
-    private func send(_ pdf: URL, title: String, photos: Bool, options: PrintOptions, duplex: FlipEdge?, printer: Printer) async -> (Bool, String) {
+    private func send(_ pdf: URL, title: String, photos: Bool, options: PrintOptions, duplex: FlipEdge?, printer: Printer) async -> IppCenter.SendResult {
         await IppCenter.shared.send(pdf, title: title, photos: photos, options: options, duplex: duplex, to: target(printer)) { [weak self] percent in
             self?.mirrorSending(percent)
         }
@@ -353,14 +387,14 @@ final class AppState: ObservableObject {
 
     /// A direct IPP job's progress, on the Live Activity.
     private func mirrorSending(_ percent: Int) {
-        guard let info = activityJob, case let .sending(side, of)? = job else { return }
+        guard !cancelling, let info = activityJob, case let .sending(side, of)? = job else { return }
         PrintActivityController.update(.init(stage: .sending, side: side, sides: of, sheets: info.sheets, percent: percent))
     }
 
     /// Two-sided by hand: print the backs now that the stack is back in the tray. From the job
     /// screen, the Home card or the Live Activity's button; returns once the job is sent.
     func printBacks() async {
-        guard let pending = pendingBacks else { return }
+        guard let pending = pendingBacks, !cancelling else { return }
         if case .sending? = job { return }
         activityJob = ActivityJob(title: pending.title, printer: pending.printer.name, sides: 2, sheets: pending.sheets, side: 2)
         guard FileManager.default.fileExists(atPath: Self.backsFile.path) else {
@@ -371,18 +405,144 @@ final class AppState: ObservableObject {
         PrintActivityController.startIfNeeded(title: pending.title, printer: pending.printer.name,
                                               state: .init(stage: .sending, side: 2, sides: 2, sheets: pending.sheets))
         PrintActivityController.holdBackground()
+        IppCenter.shared.beginJob()
         job = .sending(side: 2, of: 2)
-        let (ok, message) = await send(Self.backsFile, title: pending.title + " (side 2)", photos: pending.photos,
-                                       options: pending.options, duplex: nil, printer: pending.printer)
-        // A failed side 2 stays waiting, so it can be sent again (Try again, or the Home card).
-        if ok { pendingBacks = nil }
-        finish(ok: ok, message: ok ? "Both sides printed on \(pending.printer.name)." : message + " Side 2 is kept, so you can try again.",
-               title: pending.title, pages: pending.pages, printer: pending.printer)
+        let task = Task { @MainActor in
+            let result = await send(Self.backsFile, title: pending.title + " (side 2)", photos: pending.photos,
+                                    options: pending.options, duplex: nil, printer: pending.printer)
+            switch result {
+            case .cancelled(let report):
+                pendingBacks = nil
+                finishCancelled(report, part: .sideTwo, sheets: pending.sheets, sides: 2,
+                                title: pending.title, pages: pending.pages, printer: pending.printer)
+            case let .finished(ok, message):
+                if ok && cancelling {
+                    pendingBacks = nil
+                    let report = await stopSent()
+                    finishCancelled(report, part: .sideTwo, sheets: pending.sheets, sides: 2,
+                                    title: pending.title, pages: pending.pages, printer: pending.printer)
+                    return
+                }
+                // A failed side 2 stays waiting, so it can be sent again (Try again, or the Home card).
+                if ok { pendingBacks = nil }
+                finish(ok: ok, message: ok ? "Both sides sent to \(pending.printer.name)." : message + " Side 2 is kept, so you can try again.",
+                       title: pending.title, pages: pending.pages, printer: pending.printer)
+            }
+        }
+        work = task
+        await task.value
+    }
+
+    // MARK: - Cancel print
+
+    /**
+     Cancel print, wherever the job is: while its pages are drawn (nothing is sent), while it is
+     sent (the upload stops and the printer is asked to cancel the job, IPP Cancel-Job), while
+     the stack waits to be turned over (side 2 is dropped, side 1 cancelled if still printing),
+     or while the printer is still printing a job already sent. Returns once the job has stopped;
+     the job screen then shows what happened. From the Live Activity after iOS closed PrintJet,
+     cancels the direct job the last run left at the printer.
+     */
+    func cancelJob() async {
+        guard !cancelling else { return }
+        // The printer is asked even if PrintJet goes to the background meanwhile (after "Sent" or
+        // at the turn-over nothing else holds the time). A job still running keeps its own hold.
+        PrintActivityController.holdBackground()
+        defer {
+            switch job {
+            case .preparing?, .sending?: break
+            default: PrintActivityController.releaseBackground()
+            }
+        }
+        switch job {
+        case .preparing?:
+            cancelling = true
+            showCancelling()
+            IppCenter.shared.cancel()
+            // Nothing has gone out yet: the drawing stops between pages.
+            work?.cancel()
+            await work?.value
+            cancelling = false
+        case .sending?:
+            cancelling = true
+            showCancelling()
+            IppCenter.shared.cancel()
+            // The job's task asks the printer to cancel what it has, then shows the result.
+            await work?.value
+            cancelling = false
+        case .turnOver(let sheets)?:
+            cancelling = true
+            showCancelling()
+            let pending = pendingBacks
+            let report = await IppCenter.shared.cancelAtPrinter()
+            pendingBacks = nil
+            let title = pending?.title ?? document?.title ?? "Document"
+            let printer = pending?.printer ?? selected
+            if let report {
+                finishCancelled(report, part: .turnOver, sheets: sheets, sides: 2, title: title,
+                                pages: pending?.pages ?? 0, printer: printer)
+            } else {
+                cancelled(side: 0, of: 2, message: StopReport.sideTwoDropped, title: title,
+                          pages: pending?.pages ?? 0, printer: printer)
+            }
+        case .done(true, _)?:
+            // Sent, but the printer is still printing it.
+            guard IppCenter.shared.canCancelAtPrinter else { return }
+            cancelling = true
+            let report = await IppCenter.shared.cancelAtPrinter() ?? StopReport(kind: .alreadyFinished)
+            cancelling = false
+            guard case .done? = job else { return }
+            let message = report.message(sheets: nil, part: .whole)
+            guard report.kind == .stopped else {
+                // Already printed, or the printer didn't stop it (no answer, can't, refused): the
+                // job stays sent, with what happened and what to do.
+                job = .done(ok: true, message: message)
+                return
+            }
+            job = .cancelled(side: 1, of: 1, message: message)
+            // The finished job's "Printed" on the Lock Screen would be wrong now.
+            PrintActivityController.endAll()
+            if let i = history.firstIndex(where: { $0.id == lastEntryID }) {
+                history[i].ok = false
+                history[i].cancelled = true
+                history[i].message = message
+                save(history, "history")
+            }
+            WidgetReload.all()
+        case nil:
+            // Launched by the Live Activity's Cancel after iOS closed PrintJet mid-job: the direct
+            // job the last run left at the printer is cancelled, and a side 2 it kept is dropped
+            // (the relaunch had turned its activity into "Turn the stack over").
+            cancelling = true
+            let report = await IppCenter.shared.cancelAtPrinter()
+            cancelling = false
+            guard job == nil, let pending = pendingBacks else { return }
+            pendingBacks = nil
+            let message = report?.message(sheets: pending.sheets, part: .sideOne) ?? StopReport.sideTwoDropped
+            PrintActivityController.finish(.init(stage: .cancelled, side: 1, sides: 2, sheets: pending.sheets,
+                                                 message: message), keep: 5 * 60)
+            activityJob = nil
+        default:
+            return
+        }
+    }
+
+    /// Cancel came as the job finished sending: the printer is asked to stop what it has.
+    private func stopSent() async -> StopReport {
+        if let report = await IppCenter.shared.cancelAtPrinter() { return report }
+        return StopReport(kind: IppCenter.shared.job?.path == .airPrint ? .airPrint : .alreadyFinished)
+    }
+
+    /// The Live Activity says the job is stopping while Cancel waits for the printer.
+    private func showCancelling() {
+        guard let info = activityJob else { return }
+        PrintActivityController.update(.init(stage: .cancelled, side: info.side, sides: info.sides,
+                                             sheets: info.sheets, message: "Stopping the print…"))
     }
 
     /// Two-sided by hand: keep side 1 only.
     func cancelBacks() {
-        guard let pending = pendingBacks else { return }
+        guard let pending = pendingBacks, !cancelling else { return }
         if case .sending? = job { return }
         activityJob = ActivityJob(title: pending.title, printer: pending.printer.name, sides: 2, sheets: pending.sheets)
         pendingBacks = nil
@@ -390,11 +550,42 @@ final class AppState: ObservableObject {
     }
 
     private func finish(ok: Bool, message: String, title: String, pages: Int, printer: Printer) {
+        cancelling = false
         job = .done(ok: ok, message: message)
-        history.insert(HistoryEntry(title: title, pages: pages, printer: printer.name,
-                                    date: Date(), ok: ok, message: message), at: 0)
+        record(HistoryEntry(title: title, pages: pages, printer: printer.name, date: Date(), ok: ok, message: message), printer: printer)
+    }
+
+    /// Cancel print: the job stopped; [report] says how far it got.
+    private func finishCancelled(_ report: StopReport, part: StopReport.Part, sheets: Int, sides: Int,
+                                 title: String, pages: Int, printer: Printer?) {
+        if report.printedAnyway(part), let printer {
+            // Too late: the printer had already printed it all. Not called cancelled.
+            finish(ok: true, message: report.message(sheets: sheets, part: part), title: title, pages: pages, printer: printer)
+            return
+        }
+        let stoppedSide: Int
+        switch part {
+        case .whole, .sideOne: stoppedSide = 1
+        case .turnOver: stoppedSide = report.kind == .stopped ? 1 : 0
+        case .sideTwo: stoppedSide = 2
+        }
+        cancelled(side: stoppedSide, of: sides, message: report.message(sheets: sheets, part: part),
+                  title: title, pages: pages, printer: printer)
+    }
+
+    private func cancelled(side: Int, of sides: Int, message: String, title: String, pages: Int, printer: Printer?) {
+        cancelling = false
+        job = .cancelled(side: side, of: sides, message: message)
+        guard let printer else { return }
+        record(HistoryEntry(title: title, pages: pages, printer: printer.name, date: Date(), ok: false,
+                            message: message, cancelled: true), printer: printer)
+    }
+
+    private func record(_ entry: HistoryEntry, printer: Printer) {
+        history.insert(entry, at: 0)
         history = Array(history.prefix(30))
         save(history, "history")
+        lastEntryID = entry.id
         checkReachable(printer)
         // The Printer widget asks the printer again and shows this job.
         WidgetReload.all()
@@ -406,7 +597,19 @@ final class AppState: ObservableObject {
             openError = "PrintJet can't open that file. It prints PDFs and pictures."
             return
         }
+        let before = document?.pageCount ?? 0
+        let printing = printingPages
         document?.append(more)
+        if let doc = document {
+            // Added pages print too. Odd, Even or a range could leave some of them out, so Pages
+            // then turns to Selected: what printed before, and every added page.
+            let added = Set(before..<doc.pageCount)
+            if options.pageSet == .all || options.pageSet == .selected {
+                selectedPages.formUnion(added)
+            } else {
+                tickPages(printing.union(added))
+            }
+        }
         objectWillChange.send()
     }
 

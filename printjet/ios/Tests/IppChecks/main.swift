@@ -314,5 +314,172 @@ check(s2.sides == nil && s2.media == nil && s2.quality == 5, "unsupported media 
 check(IppJobSettings(options: o, duplex: .short, info: nil).sides == "two-sided-short-edge", "duplex short edge")
 check(Paper.allCases.allSatisfy { !$0.pwgKeyword.isEmpty }, "every paper has a media name")
 
+// MARK: - Cancel print: Create-Job, Send-Document, Cancel-Job, Get-Jobs (RFC 8011)
+
+let opHead: (UInt8) -> [UInt8] = { op in
+    [0x01, 0x01, 0x00, op, 0, 0, 0, 1, 0x01]
+        + attr(0x47, "attributes-charset", "utf-8")
+        + attr(0x48, "attributes-natural-language", "en")
+        + attr(0x45, "printer-uri", "ipp://192.168.1.58:631/ipp/print")
+}
+let user = attr(0x42, "requesting-user-name", "PrintJet")
+let boolTrue: (String) -> [UInt8] = { name in [0x22, 0, UInt8(name.utf8.count)] + Array(name.utf8) + [0, 1, 1] }
+
+// Cancel-Job: the job named right after printer-uri, then the user that sent it.
+let cancelBytes = [UInt8](IppRequest.cancelJob(endpoint, jobID: 412).encoded)
+check(cancelBytes == opHead(0x08) + int32(0x21, "job-id", 412) + user + [0x03], "Cancel-Job bytes")
+check([UInt8](IppRequest.cancelJob(endpoint, jobID: 9, version: 0x0200).encoded).prefix(4) == [0x02, 0x00, 0x00, 0x08], "Cancel-Job over IPP 2.0")
+
+// Create-Job: like Print-Job without document-format, with the job's settings.
+let create = [UInt8](IppRequest.createJob(endpoint, title: "Holiday",
+                                          settings: IppJobSettings(sides: "one-sided", media: "iso_a4_210x297mm")).encoded)
+check(create == opHead(0x05) + user + attr(0x42, "job-name", "Holiday")
+      + [0x02] + attr(0x44, "media", "iso_a4_210x297mm") + attr(0x44, "sides", "one-sided") + [0x03], "Create-Job bytes")
+check(!String(decoding: create, as: UTF8.self).contains("document-format"), "Create-Job has no document-format")
+
+// Send-Document: job-id, user, document-format, last-document = true.
+let sendDoc = IppRequest.sendDocument(endpoint, jobID: 0, format: .pwg)
+let sendBytes = [UInt8](sendDoc.encoded)
+check(sendBytes == opHead(0x06) + int32(0x21, "job-id", 0) + user + attr(0x49, "document-format", "image/pwg-raster")
+      + boolTrue("last-document") + [0x03], "Send-Document bytes")
+// Written ahead with job-id 0, then given the id Create-Job answered, in place.
+if let at = sendDoc.jobIDValueOffset {
+    var patched = sendBytes
+    patched.replaceSubrange(at..<at + 4, with: IppRequest.jobIDBytes(70_001))
+    check(patched == [UInt8](IppRequest.sendDocument(endpoint, jobID: 70_001, format: .pwg).encoded), "job-id patched in place")
+} else {
+    check(false, "Send-Document has a job-id offset")
+}
+check(IppRequest.job(.printJob, endpoint: endpoint, format: .pdf, title: "x", settings: IppJobSettings()).jobIDValueOffset == nil,
+      "Print-Job has no job-id")
+
+// Get-Jobs: PrintJet's unfinished jobs.
+let getJobs = [UInt8](IppRequest.getJobs(endpoint).encoded)
+var getJobsExpected = opHead(0x0A) + user + attr(0x44, "which-jobs", "not-completed") + boolTrue("my-jobs")
+getJobsExpected += attr(0x44, "requested-attributes", "job-id") + attr(0x44, "", "job-name")
+getJobsExpected += attr(0x44, "", "job-state") + attr(0x44, "", "job-originating-user-name") + [0x03]
+check(getJobs == getJobsExpected, "Get-Jobs bytes")
+
+// Get-Job-Attributes now also names its job before the user.
+let gjaStrict = [UInt8](IppRequest.jobAttributes(endpoint, jobID: 77).encoded)
+let gjaHead = opHead(0x09) + int32(0x21, "job-id", 77) + user
+check(Array(gjaStrict.prefix(gjaHead.count)) == gjaHead, "Get-Job-Attributes job-id after printer-uri")
+check(String(decoding: gjaStrict, as: UTF8.self).contains("job-media-sheets-completed"), "asks for sheets completed")
+
+// Get-Jobs answer: one group per job, kept apart.
+func jobGroup(_ id: Int32, _ name: String?, _ state: Int32, _ owner: String?) -> [UInt8] {
+    var g: [UInt8] = [0x02] + int32(0x21, "job-id", id)
+    if let name { g += attr(0x42, "job-name", name) }
+    g += int32(0x23, "job-state", state)
+    if let owner { g += attr(0x42, "job-originating-user-name", owner) }
+    return g
+}
+var jobsReply: [UInt8] = [0x01, 0x01, 0x00, 0x00, 0, 0, 0, 1, 0x01] + attr(0x47, "attributes-charset", "utf-8")
+jobsReply += jobGroup(40, "Quarterly report", 5, "PrintJet")
+jobsReply += jobGroup(41, "Quarterly report", 3, "PrintJet")
+jobsReply += jobGroup(42, "Payroll", 3, "Accounts")          // someone else's
+jobsReply += jobGroup(43, "Quarterly report", 9, "PrintJet")  // already printed
+jobsReply += [0x03]
+let jobsList = IppResponse.parse(Data(jobsReply))!
+check(jobsList.jobs.count == 4, "four job groups: \(jobsList.jobs.count)")
+check(jobsList.jobs[2]["job-name"]?.first == .string("Payroll"), "groups keep their own attributes")
+check(jobsList.ints("job-id") == [40, 41, 42, 43], "all job-ids still in attributes")
+check(jobsList.newestJob(named: "Quarterly report") == 41, "newest unfinished job of ours")
+check(jobsList.newestJob(named: "Payroll") == nil, "another user's job is never picked")
+check(jobsList.newestJob(named: "Holiday") == nil, "another name is never picked")
+// The same document sent just before (41, still waiting) is never taken for the job being cancelled.
+check(jobsList.newestJob(named: "Quarterly report", after: 41) == nil, "the job sent before isn't taken for this one")
+check(jobsList.newestJob(named: "Quarterly report", after: 40) == 41, "a newer job still is")
+var shortName: [UInt8] = [0x01, 0x01, 0x00, 0x00, 0, 0, 0, 1, 0x01] + attr(0x47, "attributes-charset", "utf-8")
+shortName += jobGroup(7, "Quarterly re", 4, nil) + jobGroup(8, nil, 4, nil) + [0x03]
+check(IppResponse.parse(Data(shortName))!.newestJob(named: "Quarterly report") == 7, "a shortened name matches; no name nor owner doesn't")
+// nameWithLanguage (RFC 8010 §3.9): the name after its language, not the bytes read whole.
+func withLanguage(_ tag: UInt8, _ name: String, _ value: String, lang: String = "en-us") -> [UInt8] {
+    let n = Array(name.utf8), l = Array(lang.utf8), v = Array(value.utf8)
+    var inner: [UInt8] = [UInt8(l.count >> 8), UInt8(l.count & 0xff)] + l
+    inner += [UInt8(v.count >> 8), UInt8(v.count & 0xff)] + v
+    var out: [UInt8] = [tag, UInt8(n.count >> 8), UInt8(n.count & 0xff)] + n
+    out += [UInt8(inner.count >> 8), UInt8(inner.count & 0xff)] + inner
+    return out
+}
+var langJobs: [UInt8] = [0x01, 0x01, 0x00, 0x00, 0, 0, 0, 1, 0x01] + attr(0x47, "attributes-charset", "utf-8")
+langJobs += [0x02] + int32(0x21, "job-id", 90) + withLanguage(0x36, "job-name", "Boarding pass")
+langJobs += int32(0x23, "job-state", 5) + withLanguage(0x36, "job-originating-user-name", "PrintJet")
+langJobs += [0x04] + withLanguage(0x35, "printer-state-message", "Out of paper", lang: "fr") + [0x03]
+let langReply = IppResponse.parse(Data(langJobs))!
+check(langReply.jobs.first?["job-name"]?.first == .string("Boarding pass"), "nameWithLanguage reads as the name")
+check(langReply.newestJob(named: "Boarding pass") == 90, "a job named with a language is found")
+check(langReply.string("printer-state-message") == "Out of paper", "textWithLanguage reads as the text")
+check(jr.jobs.count == 1 && jr.jobs[0]["job-id"]?.first == .integer(412), "Print-Job reply's job group")
+
+// operations-supported: Create-Job and Send-Document make the job before its pages.
+var opsReply: [UInt8] = [0x01, 0x01, 0x00, 0x00, 0, 0, 0, 1, 0x01, 0x04]
+for (i, op) in [2, 4, 5, 6, 8, 9, 10, 11].enumerated() { opsReply += int32(0x23, i == 0 ? "operations-supported" : "", Int32(op)) }
+opsReply += [0x03]
+let opsInfo = IppPrinterInfo(IppResponse.parse(Data(opsReply))!)
+check(opsInfo.operations == [2, 4, 5, 6, 8, 9, 10, 11] && opsInfo.createsJobs, "operations-supported: Create-Job and Send-Document")
+check(!info.createsJobs, "no operations-supported: Print-Job")
+check(String(decoding: gpa, as: UTF8.self).contains("operations-supported"), "Get-Printer-Attributes asks for operations-supported")
+check(IppStatus.notPossible == 0x0404 && IppStatus.name(IppStatus.notPossible) == "not possible", "client-error-not-possible")
+
+// MARK: - Cancel print: what Cancel-Job's answer means (StopReport.afterCancel)
+
+/// The app's Printing is UIKit: only its AirPrint wording is needed here.
+enum Printing { static let cannotCancel = "AirPrint already has the job." }
+
+let accepted = StopReport.CancelReply.ipp(0x0000)
+let cantStop = StopReport.CancelReply.ipp(IppStatus.notPossible)
+let gone = StopReport.CancelReply.ipp(IppStatus.notFound)
+func after(_ reply: StopReport.CancelReply, _ state: Int?, sheets: Int? = nil, sent: Int?) -> StopReport {
+    StopReport.afterCancel(reply, state: state, sheets: sheets, percentSent: sent)
+}
+// Accepted while the printer still says processing (processing-to-stop-point): cancelled, not "Printing".
+check(after(accepted, 5, sheets: 2, sent: nil) == StopReport(kind: .stopped, sheetsDone: 2, jobState: 7), "accepted, still stopping")
+check(after(accepted, 3, sent: 40) == StopReport(kind: .stopped, jobState: 7), "accepted while queued")
+check(after(accepted, 7, sheets: 3, sent: 40) == StopReport(kind: .stopped, sheetsDone: 3, jobState: 7), "accepted and cancelled")
+check(after(accepted, 8, sent: 40) == StopReport(kind: .stopped, jobState: 8), "accepted, aborted")
+check(after(accepted, nil, sent: 40) == StopReport(kind: .stopped, jobState: 7), "accepted, state unknown")
+check(after(accepted, 9, sheets: 4, sent: nil) == StopReport(kind: .alreadyFinished, jobState: 9), "accepted but already printed")
+check(after(accepted, 9, sheets: 1, sent: 60) == StopReport(kind: .stopped, sheetsDone: 1), "a cut job is never called printed")
+// Just after Create-Job, before any page went out.
+check(after(accepted, 7, sent: 0) == StopReport(kind: .nothingSent, jobState: 7), "empty job cancelled: nothing sent")
+check(after(gone, nil, sent: 0).kind == .nothingSent, "empty job gone: nothing sent")
+// A cut upload: the printer never had all of the job, so it didn't finish it.
+check(after(gone, nil, sent: 38) == StopReport(kind: .stopped), "cut upload, job gone: stopped, not finished")
+check(after(cantStop, 9, sheets: 1, sent: 38) == StopReport(kind: .stopped, sheetsDone: 1), "cut upload the printer closed: stopped")
+check(after(cantStop, 8, sent: 38) == StopReport(kind: .stopped, jobState: 8), "cut upload the printer aborted")
+check(after(cantStop, 5, sent: 38) == StopReport(kind: .notPossible, jobState: 5), "cut upload still printing, can't stop")
+// The whole job had gone out.
+check(after(cantStop, 9, sheets: 2, sent: nil) == StopReport(kind: .alreadyFinished, jobState: 9), "printed before the cancel")
+check(after(gone, nil, sent: 100).kind == .alreadyFinished, "whole job the printer let go of: finished")
+check(after(cantStop, 7, sent: nil) == StopReport(kind: .stopped, jobState: 7), "cancelled at the printer already")
+check(after(cantStop, 5, sent: nil) == StopReport(kind: .notPossible, jobState: 5), "still printing, can't stop")
+check(after(cantStop, nil, sent: nil).kind == .notPossible, "can't stop, state unknown")
+// Refusals keep their reason; no reply is no answer.
+check(after(.ipp(0x0507), 5, sent: 50) == StopReport(kind: .refused("printer busy"), jobState: 5), "busy: refused with its reason")
+check(after(.ipp(0x0401), nil, sent: nil).kind == .refused("forbidden"), "forbidden")
+check(after(.http(401), nil, sent: nil).kind == .refused("HTTP 401"), "HTTP refusal")
+check(after(.noAnswer, nil, sent: 20).kind == .noAnswer, "no answer")
+
+// The words for each.
+check(StopReport(kind: .stopped, sheetsDone: 2).message(sheets: 5, part: .whole)
+      == "Stopped after 2 of 5 sheets. A sheet already printing may still come out.", "sheets printed before the stop")
+check(StopReport(kind: .stopped).message(sheets: 5, part: .whole)
+      == "The printer cancelled the job. Pages already sent to it may still come out.", "stopped, sheets unknown")
+check(StopReport(kind: .nothingSent).message(sheets: 3, part: .sideOne) == "Nothing was sent to the printer.", "nothing sent")
+check(StopReport(kind: .stoppedSending, percentSent: 38).message(sheets: nil, part: .whole).hasPrefix("Stopped sending at 38%."),
+      "stopped sending at a percentage")
+check(StopReport(kind: .airPrint).message(sheets: nil, part: .whole) == Printing.cannotCancel, "AirPrint can't be stopped")
+
+// Too late: a job the printer had already printed in full stays printed, not cancelled.
+let finished = StopReport(kind: .alreadyFinished, jobState: 9)
+check(finished.printedAnyway(.whole), "already printed: stays printed")
+check(finished.printedAnyway(.sideTwo), "side 2 already printed: both sides printed")
+check(finished.message(sheets: 3, part: .sideTwo) == "Both sides printed. The printer had already finished side 2.", "side 2 words")
+check(!finished.printedAnyway(.sideOne), "side 1 already printed: side 2 is still dropped")
+check(!finished.printedAnyway(.turnOver), "at the turn-over side 2 is still dropped")
+check(!StopReport(kind: .stopped).printedAnyway(.whole) && !StopReport(kind: .noAnswer).printedAnyway(.whole),
+      "only a finished job counts as printed")
+
 print("\(passed) checks passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

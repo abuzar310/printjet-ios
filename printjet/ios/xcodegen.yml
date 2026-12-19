@@ -46,11 +46,17 @@ targets:
       # Shared with the app: the activity's attributes and intents, and its views.
       - Sources/PrintJet/LiveActivity/PrintActivity.swift
       - Sources/PrintJet/LiveActivity/PrintActivityViews.swift
+      # Ink names and colours for the Printer widget, shared with the app's details screen and
+      # Siri card.
+      - Sources/PrintJet/IPP/InkSupply.swift
+      - Sources/PrintJet/Views/InkViews.swift
       # The Printer widget's model and views, and the widgets' links and Control Center intent.
       # (Not WidgetGallery.swift: that is the app's screenshot mode.)
       - Sources/PrintJet/HomeWidgets/PrinterSnapshot.swift
       - Sources/PrintJet/HomeWidgets/PrinterWidgetViews.swift
       - Sources/PrintJet/HomeWidgets/WidgetLinks.swift
+      # The accent colours (the activity and widget draw with the app's accent).
+      - Sources/PrintJet/Theme/Theme.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.printjet.ios.LiveActivity
@@ -86,6 +92,7 @@ targets:
       - Sources/PrintJet/Imaging/PhotoSource+UIImage.swift
       - Sources/PrintJet/Views/Components.swift
       - Sources/PrintJet/Views/Glass.swift
+      - Sources/PrintJet/Theme/Theme.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.printjet.ios.Share

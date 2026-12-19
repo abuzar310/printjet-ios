@@ -68,23 +68,47 @@ jobs:
             xcrun simctl launch "$DEVICE" app.printjet.ios -PJScreen "$1"
             # The passport screens load a photo and scroll first; give them longer. The Live
             # Activity screens measure and scale their drawing once laid out.
-            case "$1" in passport-*) sleep 12 ;; web-preview) sleep 25 ;; live-activity*) sleep 8 ;; *) sleep 6 ;; esac
-            case "$1" in passport-*) sleep 12 ;; live-activity*|docscan*) sleep 8 ;; *) sleep 6 ;; esac
             case "$1" in passport-*) sleep 12 ;; web-preview) sleep 25 ;; live-activity*|docscan*) sleep 8 ;; *) sleep 6 ;; esac
             xcrun simctl io "$DEVICE" screenshot "shots/$2.png"
           }
           xcrun simctl ui "$DEVICE" appearance light
           n=1
-          for s in home passport-tool passport-controls passport-downloads passport printers photos document pages layout sides size paper booklet turnover done share-sheet home-side2 live-activity live-activity-turnover widgets activity settings scan copy intent-check-printer web web-preview text text-preview passport-camera docscan docscan-original printer-ink ipp-sending; do
+          for s in home passport-tool passport-controls passport-downloads passport printers photos document pages page-picker page-picker-grid photos-none layout sides size paper booklet turnover done share-sheet home-side2 live-activity live-activity-turnover widgets activity settings scan copy scan-cert intent-check-printer web web-preview text text-preview passport-camera docscan docscan-original printer-ink ipp-sending job-sending job-cancel-confirm job-cancelled live-activity-cancel share-sheet-sending; do
             shoot "$s" "$(printf %02d $n)-$s"; n=$((n+1))
           done
+          # Settings → Appearance, and screens whose theme changes while they're up (ThemeDemo.swift).
+          # Shot in light mode: the -dark ones are dark only if PrintJet's own Dark setting works,
+          # on the print screen's cover and on a sheet over it too. Scan, document scan, the web
+          # sheet and Passport have menus and switches, which must take a new accent too.
+          for s in settings-appearance home-accent document-accent-dark pages-accent-dark scan-accent docscan-accent web-accent passport-controls-accent; do
+            shoot "$s" "$(printf %02d $n)-$s"; n=$((n+1))
+          done
+          # System follows the iPhone while PrintJet is open: Settings comes up light, then the
+          # simulator turns dark.
+          xcrun simctl terminate "$DEVICE" app.printjet.ios 2>/dev/null || true
+          xcrun simctl launch "$DEVICE" app.printjet.ios -PJScreen settings
+          sleep 10
+          xcrun simctl ui "$DEVICE" appearance dark
+          sleep 6
+          xcrun simctl io "$DEVICE" screenshot "shots/$(printf %02d $n)-settings-system-to-dark.png"; n=$((n+1))
+          xcrun simctl ui "$DEVICE" appearance light
+          # The largest text sizes: the theme phones become rows and the swatches wrap evenly.
+          if xcrun simctl ui "$DEVICE" content_size accessibility-medium; then
+            shoot settings "$(printf %02d $n)-settings-ax"; n=$((n+1))
+            xcrun simctl ui "$DEVICE" content_size large
+          fi
           xcrun simctl ui "$DEVICE" appearance dark
           shoot home "$(printf %02d $n)-home-dark"; n=$((n+1))
           shoot document "$(printf %02d $n)-document-dark"; n=$((n+1))
+          shoot page-picker "$(printf %02d $n)-page-picker-dark"; n=$((n+1))
           shoot share-sheet "$(printf %02d $n)-share-sheet-dark"; n=$((n+1))
           shoot docscan "$(printf %02d $n)-docscan-dark"; n=$((n+1))
           shoot live-activity "$(printf %02d $n)-live-activity-dark"; n=$((n+1))
+          shoot job-sending "$(printf %02d $n)-job-sending-dark"; n=$((n+1))
+          shoot job-cancelled "$(printf %02d $n)-job-cancelled-dark"; n=$((n+1))
           shoot widgets "$(printf %02d $n)-widgets-dark"
+          n=$((n+1)); shoot printer-ink "$(printf %02d $n)-printer-ink-dark"
+          n=$((n+1)); shoot intent-check-printer "$(printf %02d $n)-intent-check-printer-dark"
           ls -la shots
 
       - uses: actions/upload-artifact@v4

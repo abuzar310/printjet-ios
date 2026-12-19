@@ -219,6 +219,12 @@ enum PDFStream {
             throw CocoaError(.fileWriteUnknown)
         }
         for i in 0..<pages {
+            // Cancel print (the task drawing this was cancelled): the half-written file goes.
+            if Task.isCancelled {
+                ctx.closePDF()
+                try? FileManager.default.removeItem(at: part)
+                throw CancellationError()
+            }
             autoreleasepool {
                 ctx.beginPDFPage(nil)
                 ctx.saveGState()

@@ -82,7 +82,7 @@ struct PrinterRow: View {
         HStack(spacing: 14) {
             IconBadge(symbol: "printer", size: 40)
             VStack(alignment: .leading, spacing: 2) {
-                Text(printer.name).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                Text(printer.name).lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
                 Text(printer.subtitle.nilIfEmpty ?? printer.capabilities.nilIfEmpty ?? "On this network")
                     .font(.footnote).foregroundStyle(.secondary).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
             }
@@ -105,66 +105,51 @@ private struct PrinterDetails: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    LabeledContent("Status") {
-                        switch state.reachable[printer.id] {
-                        case true?: Text("Ready")
-                        case false?: Text("Not responding")
-                        case nil: Text("Checking…")
-                        }
-                    }
-                    LabeledContent("Model", value: printer.model ?? printer.name)
-                    if let location = printer.location { LabeledContent("Location", value: location) }
-                    LabeledContent("Colour", value: yesNo(printer.color))
-                    LabeledContent("Two-sided", value: yesNo(printer.duplex))
-                    if !printer.formats.isEmpty {
-                        LabeledContent("Accepts", value: printer.formats.map(Self.shortFormat).joined(separator: ", "))
-                    }
-                    LabeledContent("Address", value: Self.show(state.printURL[printer.id] ?? printer.url))
-                }
-                PrinterIppSections(printer: printer)
-                Section {
-                    if let tried = state.lastCheck[printer.id], !tried.isEmpty {
-                        ForEach(tried, id: \.self) { check in
-                            HStack(alignment: .top, spacing: 10) {
-                                Image(systemName: check.ok ? "checkmark.circle.fill" : "xmark.circle.fill")
-                                    .foregroundStyle(check.ok ? Color.ok : Color.orange)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(Self.show(check.url)).font(.footnote.monospaced()).textSelection(.enabled)
-                                    Text(check.ok ? "Answered" : "No answer").font(.caption).foregroundStyle(.secondary)
-                                }
+            ScrollViewReader { proxy in
+                List {
+                    Section {
+                        LabeledContent("Status") {
+                            switch state.reachable[printer.id] {
+                            case true?: Text("Ready")
+                            case false?: Text("Not responding")
+                            case nil: Text("Checking…")
                             }
                         }
-                    } else {
-                        Text("Checking…").foregroundStyle(.secondary)
+                        LabeledContent("Model", value: printer.model ?? printer.name)
+                        if let location = printer.location { LabeledContent("Location", value: location) }
+                        LabeledContent("Colour", value: yesNo(printer.color))
+                        LabeledContent("Two-sided", value: yesNo(printer.duplex))
+                        if !printer.formats.isEmpty {
+                            LabeledContent("Accepts", value: printer.formats.map(Self.shortFormat).joined(separator: ", "))
+                        }
+                        LabeledContent("Address", value: Self.show(state.printURL[printer.id] ?? printer.url))
+                            .id(Self.lastDetailRow)
                     }
-                    IppAttemptRows(printer: printer)
-                    Button {
-                        state.checkReachable(printer, showChecking: true)
-                    } label: {
-                        Label("Check again", systemImage: "arrow.clockwise")
+                    PrinterIppSections(printer: printer)
+                    PrinterAddressSection(printer: printer)
+                    Section {
+                        Button {
+                            state.choose(printer)
+                            dismiss()
+                        } label: {
+                            Label(printer.id == state.selectedID ? "Selected printer" : "Use this printer", systemImage: "checkmark.circle")
+                        }
+                        .disabled(printer.id == state.selectedID)
+                        Button {
+                            state.choose(printer)
+                            dismiss()
+                            state.openTestPage()
+                        } label: {
+                            Label("Print test page", systemImage: "printer.dotmatrix")
+                        }
                     }
-                } header: {
-                    Text("Addresses tried")
-                } footer: {
-                    Text("PrintJet asks the printer at each address until one answers, and prints to that one, straight over IPP where it can and with AirPrint otherwise. If none answers, wake the printer (press a button on it) and tap Check again.")
                 }
-                Section {
-                    Button {
-                        state.choose(printer)
-                        dismiss()
-                    } label: {
-                        Label(printer.id == state.selectedID ? "Selected printer" : "Use this printer", systemImage: "checkmark.circle")
-                    }
-                    .disabled(printer.id == state.selectedID)
-                    Button {
-                        state.choose(printer)
-                        dismiss()
-                        state.openTestPage()
-                    } label: {
-                        Label("Print test page", systemImage: "doc.richtext")
-                    }
+                // Screenshot mode: the printer-ink screens start at the Ink section, with the
+                // address above it and the addresses tried below.
+                .task {
+                    guard DemoMode.screen == "printer-ink" else { return }
+                    try? await Task.sleep(for: .milliseconds(800))
+                    proxy.scrollTo(Self.lastDetailRow, anchor: .top)
                 }
             }
             .navigationTitle(printer.name)
@@ -173,6 +158,8 @@ private struct PrinterDetails: View {
             .onAppear { state.checkReachable(printer) }
         }
     }
+
+    private static let lastDetailRow = "address"
 
     static func show(_ url: URL) -> String { url.absoluteString.removingPercentEncoding ?? url.absoluteString }
 

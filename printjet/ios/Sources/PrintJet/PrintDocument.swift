@@ -25,13 +25,18 @@ final class PrintDocument {
     var pageCount: Int { pages.count }
     /// Drawn sheet previews, dropped when pages are added or removed.
     private let previews = NSCache<NSString, UIImage>()
-    private var version = 0
+    /// Drawn page thumbnails for the page picker, dropped likewise.
+    private let thumbnails = NSCache<NSString, UIImage>()
+    /// Goes up whenever pages are added or removed.
+    private(set) var version = 0
 
     private init(title: String, pages: [Page], owners: [PDFDocument]) {
         self.title = title
         self.pages = pages
         self.owners = owners
         previews.countLimit = 24
+        // About a hundred page thumbnails; a picker of hundreds draws the rest again as they scroll in.
+        thumbnails.totalCostLimit = 32 * 1024 * 1024
     }
 
     static func pdf(_ data: Data, title: String) -> PrintDocument? {
@@ -98,6 +103,7 @@ final class PrintDocument {
     private func changed() {
         version += 1
         previews.removeAllObjects()
+        thumbnails.removeAllObjects()
     }
 
     /// Size of page [index] as displayed, with a PDF page's own rotation applied.
@@ -134,11 +140,29 @@ final class PrintDocument {
         return image
     }
 
-    /// One source page on its own, for the page picker, drawn off the main thread.
+    /// One source page on its own, [height] points tall, for the page picker. Drawn off the main
+    /// thread (two at a time, with the sheet previews, so 48 MP photos never decode together) and
+    /// kept while the pages stay the same. nil if the page scrolled away first.
     @MainActor
     func thumbnail(_ index: Int, height: CGFloat) async -> UIImage? {
+        let key = thumbnailKey(index, height)
+        if let hit = thumbnails.object(forKey: key) { return hit }
         let renderer = self.renderer
-        return await DecodeGate.previews.run { renderer.thumbnail(index, height: height) }
+        let image = await DecodeGate.previews.run { renderer.thumbnail(index, height: height) }
+        if let image {
+            let pixels = image.size.width * image.size.height * image.scale * image.scale
+            thumbnails.setObject(image, forKey: key, cost: Int(pixels) * 4)
+        }
+        return image
+    }
+
+    /// A thumbnail drawn before, so a page scrolled back into view shows at once.
+    func cachedThumbnail(_ index: Int, height: CGFloat) -> UIImage? {
+        thumbnails.object(forKey: thumbnailKey(index, height))
+    }
+
+    private func thumbnailKey(_ index: Int, _ height: CGFloat) -> NSString {
+        "\(version)|\(index)|\(height)" as NSString
     }
 
     /// The job as a PDF file, one page per face, on the chosen paper. Drawn off the main thread
@@ -146,9 +170,15 @@ final class PrintDocument {
     @MainActor
     func writePDF(faces: [Face], options: PrintOptions, to url: URL) async throws {
         let renderer = self.renderer
-        try await Task.detached(priority: .userInitiated) {
+        let drawing = Task.detached(priority: .userInitiated) {
             try renderer.writePDF(faces: faces, options: options, to: url)
-        }.value
+        }
+        // Cancel print: the drawing stops between pages.
+        try await withTaskCancellationHandler {
+            try await drawing.value
+        } onCancel: {
+            drawing.cancel()
+        }
     }
 
     /// Writes the job PDF to a new temporary file on this thread (the share sheet's system

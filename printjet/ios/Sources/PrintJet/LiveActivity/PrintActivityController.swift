@@ -59,12 +59,20 @@ enum PrintActivityController {
         enqueue { await activity.update(content) }
     }
 
-    /// The job is over: the result stays on the Lock Screen for 15 minutes.
-    static func finish(_ state: State) {
+    /// The job is over: the result stays on the Lock Screen for [keep] seconds (15 minutes).
+    static func finish(_ state: State, keep: TimeInterval = 15 * 60) {
         guard let activity else { return }
         self.activity = nil
         let content = ActivityContent(state: state, staleDate: nil)
-        enqueue { await activity.end(content, dismissalPolicy: .after(Date().addingTimeInterval(15 * 60))) }
+        enqueue { await activity.end(content, dismissalPolicy: .after(Date().addingTimeInterval(keep))) }
+    }
+
+    /// Removes every PrintJet activity, including a finished job's result (a job cancelled at the
+    /// printer after it showed "Printed").
+    static func endAll() {
+        let all = Activity<PrintActivityAttributes>.activities
+        activity = nil
+        enqueue { for old in all { await old.end(nil, dismissalPolicy: .immediate) } }
     }
 
     /// The job was abandoned: removes the activity at once.
@@ -77,7 +85,7 @@ enum PrintActivityController {
     /// While a job is being prepared or sent, the activity goes stale after 3 minutes without
     /// news, so it says to open PrintJet instead of "Sending" forever if iOS stopped the app.
     private static func content(_ state: State) -> ActivityContent<State> {
-        let busy = state.stage == .preparing || state.stage == .sending
+        let busy = state.stage == .preparing || state.stage == .sending || state.stage == .cancelled
         return ActivityContent(state: state, staleDate: busy ? Date().addingTimeInterval(3 * 60) : nil)
     }
 

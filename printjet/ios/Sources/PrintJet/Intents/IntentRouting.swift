@@ -46,7 +46,7 @@ private struct RouteToHome: ViewModifier {
         tab = .home
         // A finished or untouched document makes way; a job under way stays (HomeView drops the route).
         switch state.job {
-        case nil, .done?: state.closeDocument()
+        case nil, .done?, .cancelled?: state.closeDocument()
         default: break
         }
     }

@@ -10,6 +10,8 @@ struct PrintView: View {
     @State private var addingPhotos: [PhotosPickerItem] = []
     @State private var importing = false
     @State private var scanning = false
+    /// Every page large, to tick the ones to print.
+    @State private var seeingAllPages = false
     @Environment(\.hidePrintScreen) private var hidePrintScreen
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -45,10 +47,14 @@ struct PrintView: View {
         }
         .onAppear {
             if let s = state.demoSheet { sheet = OptionSheet(rawValue: s) }
+            if state.demoSheet == "page-grid" { seeingAllPages = true }
         }
         .sheet(isPresented: $picking) { PrinterPicker().presentationDetents([.medium, .large]) }
         .sheet(item: $sheet) { which in
             OptionSheetView(which: which).environmentObject(state)
+        }
+        .sheet(isPresented: $seeingAllPages) {
+            AllPagesSheet().environmentObject(state)
         }
         .fullScreenCover(isPresented: Binding(
             get: { state.job != nil },
@@ -98,7 +104,12 @@ struct PrintView: View {
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 4)
 
-                SheetPager(doc: doc, faces: faces, options: options, twoSided: plan.sides != .one)
+                SheetPager(doc: doc, faces: faces, options: options, twoSided: plan.sides != .one, compact: doc.pageCount > 1)
+
+                // Every page with a tick, to choose what prints without opening Pages.
+                if doc.pageCount > 1 {
+                    PageStrip(doc: doc) { seeingAllPages = true }
+                }
 
                 Card {
                     SettingRow(symbol: "square.on.square", title: "Copies", value: nil) {
@@ -128,20 +139,26 @@ struct PrintView: View {
         .background(Color.page)
         // Footer: what will print, and the one primary action, in thumb reach. On iOS 26 the
         // settings scroll under it with the edge effect and Print is a glass button.
-        .bottomBar { footer(plan) }
+        .bottomBar { footer(plan, doc: doc) }
     }
 
-    private func footer(_ plan: JobPlan) -> some View {
+    private func footer(_ plan: JobPlan, doc: PrintDocument) -> some View {
         let stacked = typeSize.isAccessibilitySize
         let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
         return layout {
             VStack(alignment: .leading, spacing: 2) {
-                Text("\(plan.sheets) \(plan.sheets == 1 ? "sheet" : "sheets") of paper")
-                    .font(.headline)
-                    .contentTransition(.numericText(value: Double(plan.sheets)))
-                Text(plan.isManual ? "Two-sided by hand: you'll turn the stack over once"
-                     : plan.sides == .printer ? "Printed on both sides" : "Printed on one side")
-                    .font(.footnote).foregroundStyle(.secondary)
+                if plan.sheets == 0 {
+                    // Print is off until something prints; say how to fix it.
+                    Text("Nothing to print").font(.headline)
+                    Text(emptyHint(doc)).font(.footnote).foregroundStyle(.secondary)
+                } else {
+                    Text("\(plan.sheets) \(plan.sheets == 1 ? "sheet" : "sheets") of paper")
+                        .font(.headline)
+                        .contentTransition(.numericText(value: Double(plan.sheets)))
+                    Text(plan.isManual ? "Two-sided by hand: you'll turn the stack over once"
+                         : plan.sides == .printer ? "Printed on both sides" : "Printed on one side")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Button {
@@ -161,6 +178,13 @@ struct PrintView: View {
         .padding(.vertical, 12)
     }
 
+    /// Why nothing prints, and where to change it.
+    private func emptyHint(_ doc: PrintDocument) -> String {
+        let noun = doc.isPhotos ? "photo" : "page"
+        guard doc.pageCount > 1 else { return "Choose the \(noun) in Pages." }
+        return state.options.pageSet == .range ? "The range has no \(noun)s. Tick some above." : "Tick at least one \(noun) above."
+    }
+
     private var printerCard: some View {
         // At accessibility text sizes the status goes under the name, which keeps its room.
         let stacked = typeSize.isAccessibilitySize
@@ -168,7 +192,8 @@ struct PrintView: View {
             HStack(spacing: 14) {
                 IconBadge(symbol: "printer", size: 40)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(state.selected?.name ?? "Choose a printer").lineLimit(stacked ? 3 : 1)
+                    // Two lines, so a long name keeps its model number (HP Smart Tank 580-590 series).
+                    Text(state.selected?.name ?? "Choose a printer").lineLimit(stacked ? 3 : 2)
                     Text(state.selected?.capabilities.nilIfEmpty ?? (state.selected == nil ? "None selected" : "On this network"))
                         .font(.footnote).foregroundStyle(.secondary).lineLimit(stacked ? 3 : 1)
                     if stacked, state.selected != nil { StatusPill(readiness: state.readiness).padding(.top, 4) }
@@ -223,6 +248,8 @@ private struct SheetPager: View {
     var faces: [Face]
     var options: PrintOptions
     var twoSided: Bool
+    /// Shorter, leaving room for the page strip under it.
+    var compact = false
     @State private var index = 0
 
     var body: some View {
@@ -237,11 +264,15 @@ private struct SheetPager: View {
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
             // Six tenths of the visible height: about 440 pt on a 6.9-inch iPhone, 370 on a 6.1-inch.
-            .containerRelativeFrame(.vertical) { height, _ in min(max(height * 0.6, 320), 640) }
+            // With the page strip under it four tenths, so the whole strip fits above the footer on
+            // the first screen, even with three summary lines and a two-line footer.
+            .containerRelativeFrame(.vertical) { height, _ in
+                compact ? min(max(height * 0.4, 220), 520) : min(max(height * 0.6, 320), 640)
+            }
             .background(Color(uiColor: .tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay {
                 if faces.isEmpty {
-                    Text("No pages selected").font(.subheadline).foregroundStyle(.secondary)
+                    Text(doc.isPhotos ? "No photos selected" : "No pages selected").font(.subheadline).foregroundStyle(.secondary)
                 }
             }
 
@@ -307,7 +338,9 @@ enum Summary {
         var parts = [o.layout.short]
         if doc.isPhotos { parts.append(o.imageSize.short) }
         parts.append(o.scaling.short)
-        parts.append(sides(o, printer: state.selected))
+        // The layout already says Booklet: say only how its two sides are printed.
+        parts.append(o.layout == .booklet ? (state.selected?.duplex == true ? Sides.printer.short : Sides.manual.short)
+                                          : sides(o, printer: state.selected))
         parts.append("Copies \(o.copies)")
         parts.append(pages(o, doc: doc, state: state))
         return parts.joined(separator: " · ")
@@ -315,9 +348,10 @@ enum Summary {
 
     @MainActor
     static func pages(_ o: PrintOptions, doc: PrintDocument, state: AppState) -> String {
+        let noun = doc.isPhotos ? "photo" : "page"
         var s: String
         switch o.pageSet {
-        case .all: s = doc.pageCount == 1 ? "1 page" : "All \(doc.pageCount) pages"
+        case .all: s = doc.pageCount == 1 ? "1 \(noun)" : "All \(doc.pageCount) \(noun)s"
         case .odd, .even: s = o.pageSet.label
         case .selected: s = "\(state.selectedPages.filter { $0 < doc.pageCount }.count) of \(doc.pageCount) selected"
         case .range: s = o.range.isEmpty ? "Range" : "Pages \(o.range)"

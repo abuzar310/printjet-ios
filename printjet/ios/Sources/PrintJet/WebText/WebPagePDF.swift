@@ -81,6 +81,9 @@ final class WebPagePDF: NSObject, WKNavigationDelegate {
         let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), configuration: config)
         web.navigationDelegate = self
         web.isUserInteractionEnabled = false
+        // Light, like paper. In the window it would take PrintJet's Dark (or the iPhone's), and a
+        // page that picks dark colours by script as it loads keeps them when printed.
+        web.overrideUserInterfaceStyle = .light
         // In a window but out of sight, so WebKit keeps laying the page out and loading it at full speed.
         if let window = Self.window() {
             web.frame.origin = CGPoint(x: -10_000, y: 0)
@@ -286,7 +289,20 @@ final class WebPagePDF: NSObject, WKNavigationDelegate {
       }
       if (!pick || pick.textContent.trim().length < 200) return false;
       var clone = pick.cloneNode(true);
-      clone.querySelectorAll('nav, aside, footer, form, script, style, noscript, iframe, button, input, select, textarea, dialog, [role=navigation], [role=complementary], [role=banner], [role=tablist], [role=toolbar], .noprint, .mw-editsection, .navbox, [aria-hidden=true], [hidden], .ad, .ads, .advert, .advertisement, .sponsored, .newsletter, .related, .share, .social, .comments').forEach(function(e) { e.remove(); });
+      // Sections a page folds away but keeps findable (Wikipedia's mobile skin) are part of the text.
+      clone.querySelectorAll('[hidden=until-found]').forEach(function(e) { e.removeAttribute('hidden'); });
+      clone.querySelectorAll('nav, aside, footer, form, script, style, noscript, iframe, button, input, select, textarea, dialog, [role=navigation], [role=complementary], [role=banner], [role=tablist], [role=toolbar], .noprint, .mw-editsection, .navbox, [aria-hidden=true], [hidden], .ad, .ads, .advert, .advertisement, .sponsored, .newsletter, .related, .share, .social, .comments, ' +
+        // Wikipedia's page tabs, tools, maintenance notices and site banners such as the fundraising
+        // appeal (mobile and desktop skins).
+        '#p-associated-pages, .minerva__tab-container, .page-actions-menu, #mw-content-subtitle, .mw-portlet, .vector-page-toolbar, .vector-page-titlebar, .ambox, .mbox-small, ' +
+        '#siteNotice, #centralNotice, .cn-fundraising').forEach(function(e) { e.remove(); });
+      // Other sites' tab or link rows before the text: a list of nothing but short links ahead of the first paragraph.
+      var firstP = clone.querySelector('p');
+      clone.querySelectorAll('ul, ol').forEach(function(list) {
+        if (!firstP || !(list.compareDocumentPosition(firstP) & Node.DOCUMENT_POSITION_FOLLOWING)) return;
+        var items = Array.from(list.children);
+        if (items.length && items.every(function(li) { var a = li.querySelectorAll('a'); return li.tagName === 'LI' && a.length === 1 && li.textContent.trim() === a[0].textContent.trim() && li.textContent.trim().length <= 30; })) list.remove();
+      });
       var heading = document.querySelector('h1');
       var title = (!clone.querySelector('h1') && heading) ? heading.cloneNode(true) : null;
       document.querySelectorAll('link[rel=stylesheet], style').forEach(function(e) { e.remove(); });

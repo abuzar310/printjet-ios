@@ -1,4 +1,7 @@
+import Foundation
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 
 /// The face in one live camera frame, in fractions of the passport frame the preview shows:
 /// (0, 0) is its top-left corner, (1, 1) its bottom-right.
@@ -14,8 +17,10 @@ struct CameraFace: Equatable {
     var pitch: Double?
 
     /// Crown to chin as a fraction of the frame height, estimated the way FaceMarks.headPx does
-    /// (eyes to chin is 55% of the head).
-    var head: CGFloat { max(0.001, (chinY - eyeY) / 0.55) }
+    /// (eyes to chin is Passport.eyesToChin of the head).
+    var head: CGFloat { max(0.001, (chinY - eyeY) / Passport.eyesToChin) }
+    /// The top of the head (hair included), estimated the same way; below 0 it is cut off.
+    var crownY: CGFloat { chinY - head }
 }
 
 /// What the camera saw in one analysed frame.
@@ -68,6 +73,10 @@ enum CameraAlignment {
     static let headSlack = 0.03
     /// Eyes within this much of the eye line, as a fraction of the frame height.
     static let eyeLineSlack: CGFloat = 0.06
+    /// Chin within this much of the chin line, as a fraction of the frame height.
+    static let chinLineSlack: CGFloat = 0.05
+    /// The top of the head must be at least this far inside the frame (hair not cut off).
+    static let crownMargin: CGFloat = 0.01
     /// The photo check's "Face is centred" limit.
     static let centreSlack: CGFloat = 0.05
     /// The photo check's "Eyes are level" limit.
@@ -83,7 +92,9 @@ enum CameraAlignment {
         let head = Double(face.head)
         if head < preset.headLow - headSlack { return .closer }
         if head > preset.headHigh + headSlack { return .back }
-        if abs(face.eyeX - 0.5) > centreSlack || abs(face.eyeY - CGFloat(preset.eyeLine)) > eyeLineSlack { return .centre }
+        // Eyes on the green line, chin on the chin line and the whole head inside the frame.
+        if abs(face.eyeX - 0.5) > centreSlack || abs(face.eyeY - CGFloat(preset.eyeLine)) > eyeLineSlack
+            || abs(face.chinY - CGFloat(preset.chinLine)) > chinLineSlack || face.crownY < crownMargin { return .centre }
         if abs(face.leftEyeY - face.rightEyeY) / face.head > levelSlack { return .level }
         if let yaw = face.yaw, abs(yaw) > maxYaw { return .straight }
         if let pitch = face.pitch, abs(pitch) > maxPitch { return .straight }

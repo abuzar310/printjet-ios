@@ -9,6 +9,10 @@ enum Printing {
 
     private static let paperChooser = PaperChooser()
 
+    /// Cancel print after the job went to AirPrint: iOS owns it then and gives apps no way to
+    /// cancel it, so the person is told where they can.
+    nonisolated static let cannotCancel = "AirPrint already has the job, and iOS doesn't let apps stop it. To cancel it, open the App Switcher and tap Print Center, or press Cancel on the printer."
+
     /// AirPrint picks photo quality and photo paper handling from the output type.
     static func outputType(photos: Bool, options: PrintOptions) -> UIPrintInfo.OutputType {
         let photoMode = photos || options.paperType == .photo || options.quality == .best

@@ -25,6 +25,10 @@ enum Passport {
     static let maxSource: CGFloat = 1600
     /// SnapForge's MM(): millimetres to pixels at 300 DPI.
     static func mm(_ mm: Double) -> Int { jsRound(mm / 25.4 * 300) }
+    /// Eyes to chin as a share of the head (top of the hair to chin), for faces measured from
+    /// their eyes and chin. Real faces measure about 0.47-0.50; SnapForge's 0.55 made every head
+    /// about 15% bigger than meant after Auto-fit, with the hair cut off at the top of the photo.
+    static let eyesToChin: CGFloat = 0.48
 }
 
 /// JavaScript's Math.round: halves go up.
@@ -40,8 +44,9 @@ enum Passport {
     return Int(f) % 2 == 0 ? UInt8(f) : UInt8(f + 1)
 }
 
-/// A photo size (SnapForge's PRESETS). Missing head and eye values use SnapForge's defaults:
-/// head 0.70 of the height (passes 0.60-0.80), eye line 0.42 from the top.
+/// A photo size (SnapForge's PRESETS). A missing head value uses SnapForge's default: 0.70 of the
+/// height (passes 0.60-0.80). The crown, eye and chin lines are where a real head of that size
+/// puts them (see eyeLine).
 struct PassportPreset: Identifiable, Hashable {
     let id: String
     let label: String
@@ -67,9 +72,16 @@ struct PassportPreset: Identifiable, Hashable {
     var headFraction: Double { head ?? 0.70 }
     var headLow: Double { headLo ?? 0.60 }
     var headHigh: Double { headHi ?? 0.80 }
-    var eyeLine: Double { eye ?? 0.42 }
-    /// Guide lines, fractions of the height from the top (drawGuides()).
-    var crownLine: Double { (1 - headFraction) * 0.45 }
+    /// Guide lines, fractions of the height from the top. With no eye rule they are SnapForge's
+    /// (drawGuides(): 45% of the free height above the head) and the eye line sits where a real
+    /// head between those guides has its eyes. Where the office sets the eye height ([eye]), the
+    /// crown and chin lines follow from it instead. Either way Auto-fit puts the crown, eyes and
+    /// chin on the three lines, and the camera checks the same lines.
+    var eyeLine: Double { eye ?? crownLine + (1 - Double(Passport.eyesToChin)) * headFraction }
+    var crownLine: Double {
+        if let eye { return eye - (1 - Double(Passport.eyesToChin)) * headFraction }
+        return (1 - headFraction) * 0.45
+    }
     var chinLine: Double { crownLine + headFraction }
 
     /// "630 × 810 px · 35 × 45 mm · 457 DPI" (refreshDims()).
@@ -91,25 +103,26 @@ struct PassportPreset: Identifiable, Hashable {
     static let all: [PassportPreset] = [
         PassportPreset(id: "in", label: "India — 35 × 45 mm (Passport Seva 630 × 810)", w: 630, h: 810,
                        printW: Passport.mm(35), printH: Passport.mm(45), dpi: 457, minKb: 12, maxKb: 240,
-                       head: 0.825, headLo: 0.80, headHi: 0.85, eye: 0.40),
+                       head: 0.825, headLo: 0.80, headHi: 0.85),
+        // The US sets the eye height: 1 1/8 to 1 3/8 in from the bottom (0.31-0.44 from the top).
         PassportPreset(id: "us", label: "USA — 2 × 2 in (51 × 51 mm)", w: 600, h: 600, dpi: 300,
                        head: 0.62, headLo: 0.50, headHi: 0.69, eye: 0.38),
         PassportPreset(id: "uk", label: "UK — 35 × 45 mm (digital 600 × 750)", w: 600, h: 750,
                        printW: Passport.mm(35), printH: Passport.mm(45), dpi: 435, minKb: 52,
-                       head: 0.70, headLo: 0.64, headHi: 0.76, eye: 0.42),
+                       head: 0.70, headLo: 0.64, headHi: 0.76),
         // Head sizes from each office's rules (SnapForge r12): these five used the 0.70 default (31.5 mm),
         // under EU / Australia / Japan's 32-36 mm and twice Canada's 31-36 mm of 70. Pass ranges sit inside
-        // the rule; the eye line is at 0.45, where the crown and chin guides put the eyes.
+        // the rule; the eye line is where the crown and chin guides put the eyes.
         PassportPreset(id: "eu", label: "Schengen / EU — 35 × 45 mm", w: Passport.mm(35), h: Passport.mm(45), dpi: 300,
-                       head: 0.76, headLo: 0.72, headHi: 0.80, eye: 0.45),   // 32-36 mm of 45
+                       head: 0.76, headLo: 0.72, headHi: 0.80),   // 32-36 mm of 45
         PassportPreset(id: "au", label: "Australia — 35 × 45 mm", w: Passport.mm(35), h: Passport.mm(45), dpi: 300,
-                       head: 0.76, headLo: 0.72, headHi: 0.80, eye: 0.45),   // 32-36 mm of 45
+                       head: 0.76, headLo: 0.72, headHi: 0.80),   // 32-36 mm of 45
         PassportPreset(id: "ca", label: "Canada — 50 × 70 mm", w: Passport.mm(50), h: Passport.mm(70), dpi: 300,
-                       head: 0.48, headLo: 0.45, headHi: 0.51, eye: 0.45),   // 31-36 mm of 70
+                       head: 0.48, headLo: 0.45, headHi: 0.51),   // 31-36 mm of 70
         PassportPreset(id: "cn", label: "China visa — 33 × 48 mm", w: Passport.mm(33), h: Passport.mm(48), dpi: 300,
-                       head: 0.63, headLo: 0.59, headHi: 0.68, eye: 0.45),   // 28-33 mm of 48
+                       head: 0.63, headLo: 0.59, headHi: 0.68),   // 28-33 mm of 48
         PassportPreset(id: "jp", label: "Japan — 35 × 45 mm", w: Passport.mm(35), h: Passport.mm(45), dpi: 300,
-                       head: 0.76, headLo: 0.72, headHi: 0.80, eye: 0.45),   // 34 ± 2 mm of 45
+                       head: 0.76, headLo: 0.72, headHi: 0.80),   // 34 ± 2 mm of 45
         PassportPreset(id: "sq", label: "Square — 35 × 35 mm", w: Passport.mm(35), h: Passport.mm(35), dpi: 300),
     ]
 }
@@ -142,8 +155,10 @@ struct SheetPlan: Equatable {
     var cols: Int
     var rows: Int
     var count: Int
-    /// "6×4 in" sideways, "4×6 in" upright.
+    /// "6×4 in" sideways, "4×6 in" upright (SnapForge's words).
     var sizeText: String { w > h ? "6×4 in" : "4×6 in" }
+    /// The paper, named as the print screen names it whichever way round the photos go.
+    var paperText: String { "4×6 in" }
 
     static func best(cell: CGSize) -> SheetPlan {
         let pw = Int(cell.width), ph = Int(cell.height)
@@ -218,8 +233,8 @@ struct FaceMarks: Equatable {
     var rY: CGFloat
     var lY: CGFloat
     var chinY: CGFloat
-    /// Crown to chin, estimated from eyes to chin (eyes to chin is 55% of the head).
-    var headPx: CGFloat { max(1, (chinY - eyeY) / 0.55) }
+    /// Crown to chin, estimated from eyes to chin (Passport.eyesToChin of the head).
+    var headPx: CGFloat { max(1, (chinY - eyeY) / Passport.eyesToChin) }
 }
 
 /// How the photo sits in the editor frame: source pixels × scale, its top-left at (offX, offY),
@@ -279,16 +294,25 @@ struct CheckRow: Identifiable, Equatable {
 /// The frame's measurements the check uses (_stats()): colour spread of the top 6% and the side
 /// 5% strips, and the brightness of the middle of the frame.
 struct PhotoStats: Equatable {
-    var bgStd: Double
+    /// nil when too little of the wall shows to judge it.
+    var bgStd: Double?
     var faceLum: Double
 
+    /// Background samples needed for a verdict on the wall.
+    static let minWallSamples = 50
+
     /// [rgba]: the frame as shown (photo over the background colour), [w] × [h] pixels.
-    static func measure(rgba d: [UInt8], w pw: Int, h ph: Int) -> PhotoStats? {
+    /// [head], in the same pixels, is left out of the wall's sample once the face is known
+    /// (headArea), and the side strips stop at its bottom, the chin, so hair and shoulders don't
+    /// count as a busy wall. Without it this is SnapForge's _stats() exactly.
+    static func measure(rgba d: [UInt8], w pw: Int, h ph: Int, head: CGRect? = nil) -> PhotoStats? {
         guard pw > 0, ph > 0, d.count >= pw * ph * 4 else { return nil }
         let t = max(2, jsRound(Double(ph) * 0.06)), sw = max(2, jsRound(Double(pw) * 0.05))
         var sr = 0.0, sg = 0.0, sb = 0.0
         var arr: [(Double, Double, Double)] = []
-        func ad(_ i: Int) {
+        func ad(_ xx: Int, _ yy: Int) {
+            if let head, head.contains(CGPoint(x: CGFloat(xx) + 0.5, y: CGFloat(yy) + 0.5)) { return }
+            let i = (yy * pw + xx) * 4
             let r = Double(d[i]), g = Double(d[i + 1]), b = Double(d[i + 2])
             sr += r; sg += g; sb += b
             arr.append((r, g, b))
@@ -296,19 +320,25 @@ struct PhotoStats: Equatable {
         var yy = 0
         while yy < t {
             var xx = 0
-            while xx < pw { ad((yy * pw + xx) * 4); xx += 3 }
+            while xx < pw { ad(xx, yy); xx += 3 }
             yy += 1
         }
+        let sideEnd = head.map { min(ph, max(t, Int($0.maxY.rounded(.up)))) } ?? ph
         yy = t
-        while yy < ph {
-            for xx in 0..<sw { ad((yy * pw + xx) * 4) }
-            for xx in (pw - sw)..<pw { ad((yy * pw + xx) * 4) }
+        while yy < sideEnd {
+            for xx in 0..<sw { ad(xx, yy) }
+            for xx in (pw - sw)..<pw { ad(xx, yy) }
             yy += 3
         }
-        guard !arr.isEmpty else { return nil }
-        let bn = Double(arr.count), mr = sr / bn, mg = sg / bn, mb = sb / bn
-        var vv = 0.0
-        for (r, g, b) in arr { vv += (r - mr) * (r - mr) + (g - mg) * (g - mg) + (b - mb) * (b - mb) }
+        var bgStd: Double?
+        if !arr.isEmpty && (head == nil || arr.count >= minWallSamples) {
+            let bn = Double(arr.count), mr = sr / bn, mg = sg / bn, mb = sb / bn
+            var vv = 0.0
+            for (r, g, b) in arr { vv += (r - mr) * (r - mr) + (g - mg) * (g - mg) + (b - mb) * (b - mb) }
+            bgStd = (vv / bn).squareRoot()
+        } else if head == nil {
+            return nil
+        }
         var ls = 0.0, ln = 0.0
         yy = jsRound(Double(ph) * 0.22)
         while yy < jsRound(Double(ph) * 0.78) {
@@ -321,7 +351,17 @@ struct PhotoStats: Equatable {
             }
             yy += 3
         }
-        return PhotoStats(bgStd: (vv / bn).squareRoot(), faceLum: ls / max(1, ln))
+        return PhotoStats(bgStd: bgStd, faceLum: ls / max(1, ln))
+    }
+
+    /// The head in frame pixels, a little larger than the face model's crown-to-chin box: from
+    /// above the hair to the chin, 0.8 of the head's height wide (hair and ears), centred on the eyes.
+    static func headArea(face: FaceMarks, fit: PhotoFit) -> CGRect {
+        let head = face.headPx * fit.scale
+        let cx = face.eyeX * fit.scale + fit.offX, eyes = face.eyeY * fit.scale + fit.offY
+        let top = eyes - (1 - Passport.eyesToChin + 0.13) * head
+        let chin = face.chinY * fit.scale + fit.offY
+        return CGRect(x: cx - 0.4 * head, y: top, width: 0.8 * head, height: max(0, chin - top))
     }
 }
 
@@ -356,9 +396,9 @@ enum PhotoCheck {
         if let st = stats {
             if removed {
                 rows.append(CheckRow(state: .ok, label: "Background is plain"))
-            } else {
-                rows.append(st.bgStd < 22 ? CheckRow(state: .ok, label: "Background looks plain")
-                            : st.bgStd < 42 ? CheckRow(state: .warn, label: "Background a bit busy", tip: "a plain wall is best")
+            } else if let bgStd = st.bgStd {
+                rows.append(bgStd < 22 ? CheckRow(state: .ok, label: "Background looks plain")
+                            : bgStd < 42 ? CheckRow(state: .warn, label: "Background a bit busy", tip: "a plain wall is best")
                             : CheckRow(state: .bad, label: "Background not plain", tip: "use Remove background"))
             }
             rows.append(st.faceLum >= 92 && st.faceLum <= 208 ? CheckRow(state: .ok, label: "Lighting looks good")

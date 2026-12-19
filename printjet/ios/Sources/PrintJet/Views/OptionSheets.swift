@@ -74,11 +74,15 @@ struct ChoiceList<T: Hashable>: View {
 
 private struct PagesOptions: View {
     @EnvironmentObject private var state: AppState
+    @State private var taps = 0
 
     var body: some View {
         let count = state.document?.pageCount ?? 0
         Section {
-            ChoiceList(choices: PageSet.allCases, selection: $state.options.pageSet, label: \.label)
+            // Selected starts from the pages the last choice printed, as ticking on the print screen does.
+            ChoiceList(choices: PageSet.allCases,
+                       selection: Binding(get: { state.options.pageSet }, set: { state.choosePageSet($0) }),
+                       label: \.label)
         }
         if state.options.pageSet == .range {
             Section {
@@ -97,77 +101,26 @@ private struct PagesOptions: View {
         }
         if state.options.pageSet == .selected, let doc = state.document {
             Section {
-                PageGrid(doc: doc)
+                // The same pages and ticks as the strip on the print screen, in a row that scrolls
+                // sideways, so a long PDF draws only the pages in view.
+                PageRow(doc: doc, inset: 16)
+                    .listRowInsets(EdgeInsets())
             } header: {
                 HStack {
                     Text("Tap pages to include them")
                     Spacer()
-                    Button("All") { state.selectedPages = Set(0..<count) }.font(.footnote)
-                    Button("None") { state.selectedPages = [] }.font(.footnote).padding(.leading, 8)
+                    Button("All") { state.tickPages(Set(0..<count)); taps += 1 }.font(.footnote)
+                    Button("None") { state.tickPages([]); taps += 1 }.font(.footnote).padding(.leading, 8)
                 }
+                .sensoryFeedback(.selection, trigger: taps)
+            } footer: {
+                Text(PagePickerText.willPrint(state.printingPages.count, of: count, photos: doc.isPhotos))
             }
         }
         Section {
             Toggle("Print in reverse order", isOn: $state.options.reverse)
         } footer: {
             Text("Last page first, so the stack comes out in order on printers that stack face up.")
-        }
-    }
-}
-
-private struct PageGrid: View {
-    @EnvironmentObject private var state: AppState
-    var doc: PrintDocument
-
-    var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 78), spacing: 10)], spacing: 10) {
-            ForEach(0..<doc.pageCount, id: \.self) { i in
-                let on = state.selectedPages.contains(i)
-                Button {
-                    if on { state.selectedPages.remove(i) } else { state.selectedPages.insert(i) }
-                } label: {
-                    VStack(spacing: 4) {
-                        PageThumbnail(doc: doc, index: i)
-                            .opacity(on ? 1 : 0.35)
-                            .overlay(alignment: .topTrailing) {
-                                Image(systemName: on ? "checkmark.circle.fill" : "circle")
-                                    .foregroundStyle(on ? Color.brand : .secondary)
-                                    .background(Circle().fill(.white))
-                                    .padding(4)
-                                    .contentTransition(.symbolEffect(.replace))
-                            }
-                            .shadow(color: .black.opacity(0.12), radius: 2)
-                        Text("\(i + 1)").font(.caption).foregroundStyle(.secondary)
-                    }
-                    .animation(.snappy(duration: 0.2), value: on)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Page \(i + 1), \(on ? "included" : "not included")")
-            }
-        }
-        .padding(.vertical, 6)
-        .sensoryFeedback(.selection, trigger: state.selectedPages)
-    }
-}
-
-/// One page of the picker, drawn once rather than on every tap.
-private struct PageThumbnail: View {
-    var doc: PrintDocument
-    var index: Int
-    @State private var image: UIImage?
-
-    var body: some View {
-        Group {
-            if let image {
-                Image(uiImage: image).resizable().scaledToFit()
-            } else {
-                Rectangle().fill(.white).aspectRatio(0.71, contentMode: .fit)
-            }
-        }
-        .frame(height: 100)
-        // Drawn again only if the pages change under it.
-        .task(id: [index, doc.pageCount]) {
-            if let drawn = await doc.thumbnail(index, height: 100) { image = drawn }
         }
     }
 }

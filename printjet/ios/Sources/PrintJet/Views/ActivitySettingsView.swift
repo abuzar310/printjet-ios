@@ -65,12 +65,14 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             List {
+                AppearanceSection()
                 Section("Printing") {
                     LabeledContent("Default paper") {
                         Picker("Default paper", selection: $state.options.paper) {
                             ForEach(Paper.allCases) { Text($0.label).tag($0) }
                         }
                         .labelsHidden()
+                        .remadeForAccent()
                     }
                     Button {
                         if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }

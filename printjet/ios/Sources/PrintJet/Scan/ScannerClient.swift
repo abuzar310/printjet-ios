@@ -25,6 +25,8 @@ enum ScanError: LocalizedError {
     case notReady(String)
     case nothingScanned
     case cancelled
+    /// The scanner at this host showed another certificate than the one remembered for it.
+    case certificateChanged(String)
 
     var errorDescription: String? {
         switch self {
@@ -34,19 +36,24 @@ enum ScanError: LocalizedError {
         case .notReady(let why): why
         case .nothingScanned: "The scanner finished without sending a page."
         case .cancelled: "Scan cancelled."
+        case .certificateChanged: "The scanner's security certificate changed. If the printer was reset, tap Forget certificate."
         }
     }
 }
 
 /**
  Talks eSCL to one scanner over HTTP or HTTPS. Printers and scanners on a home network use
- self-signed certificates, so a certificate is accepted only for a local address (a private IP or
- a .local name); anything else gets the normal checks.
+ self-signed certificates: a local scanner's certificate is remembered the first time and must be
+ the same after that (ScanPins); hosts that aren't local get the normal checks.
  */
 final class ScannerClient {
 
     let base: URL
-    private let session: URLSession = {
+    private let trust: LocalTrust
+    private let session: URLSession
+
+    init(base: URL, pins: ScanPinStore = .shared) {
+        self.base = base
         let config = URLSessionConfiguration.ephemeral
         // Each request sets its own; this is the longest (NextDocument while a page is scanned).
         config.timeoutIntervalForRequest = 300
@@ -55,21 +62,33 @@ final class ScannerClient {
         config.waitsForConnectivity = false
         config.httpMaximumConnectionsPerHost = 2
         // A separate delegate object: the session keeps its delegate alive, so the client can go.
-        return URLSession(configuration: config, delegate: LocalTrust(), delegateQueue: nil)
-    }()
-
-    init(base: URL) {
-        self.base = base
+        trust = LocalTrust(pins: pins)
+        session = URLSession(configuration: config, delegate: trust, delegateQueue: nil)
     }
 
     deinit { session.invalidateAndCancel() }
 
     private func url(_ path: String) -> URL { base.appendingPathComponent(path) }
 
+    /// What a failed request means: a cancel, a changed certificate (the refused challenge ends
+    /// the request as cancelled), or no answer.
+    private func failure(_ error: Error) -> ScanError {
+        if let error = error as? ScanError { return error }
+        if Task.isCancelled || error is CancellationError { return .cancelled }
+        if let host = trust.refusedHost { return .certificateChanged(host) }
+        if (error as? URLError)?.code == .cancelled { return .cancelled }
+        return .unreachable
+    }
+
     func capabilities(timeout: TimeInterval = 6) async throws -> ESCL.Capabilities {
         var request = URLRequest(url: url("ScannerCapabilities"))
         request.timeoutInterval = timeout
-        let (data, response) = try await session.data(for: request)
+        let data: Data, response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            throw failure(error)
+        }
         guard (response as? HTTPURLResponse)?.statusCode == 200, let caps = ESCL.parseCapabilities(data) else {
             throw ScanError.unreachable
         }
@@ -95,8 +114,7 @@ final class ScannerClient {
         do {
             (_, response) = try await session.data(for: request)
         } catch {
-            if (error as? URLError)?.code == .cancelled { throw ScanError.cancelled }
-            throw ScanError.unreachable
+            throw failure(error)
         }
         guard let http = response as? HTTPURLResponse else { throw ScanError.unreachable }
         switch http.statusCode {
@@ -125,8 +143,7 @@ final class ScannerClient {
             do {
                 (file, response) = try await session.download(for: request)
             } catch {
-                if Task.isCancelled || (error as? URLError)?.code == .cancelled { throw ScanError.cancelled }
-                throw ScanError.unreachable
+                throw failure(error)
             }
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             switch code {
@@ -156,34 +173,47 @@ final class ScannerClient {
         request.timeoutInterval = 6
         _ = try? await session.data(for: request)
     }
-
-    /// A private IPv4 address (10/8, 172.16/12, 192.168/16, 169.254/16), an IPv6 link-local or
-    /// unique-local one, or a Bonjour .local name.
-    static func isLocal(_ host: String) -> Bool {
-        let h = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]."))
-        if h.hasSuffix(".local") { return true }
-        let parts = h.split(separator: ".").compactMap { Int($0) }
-        if parts.count == 4 {
-            switch (parts[0], parts[1]) {
-            case (10, _), (192, 168), (169, 254): return true
-            case (172, 16...31): return true
-            default: return false
-            }
-        }
-        return h.hasPrefix("fe80:") || h.hasPrefix("fd") || h.hasPrefix("fc")
-    }
 }
 
-/// Accepts the self-signed certificate of a scanner on the local network.
-private final class LocalTrust: NSObject, URLSessionDelegate {
+/**
+ Checks a scanner's certificate against the one remembered for its host (ScanPins): the same one
+ is trusted, the first one from a local host is remembered and trusted, another one is refused
+ and [refusedHost] says where. A pinned certificate is trusted without the system's checks: it is
+ self-signed and names the printer, not its address. Hosts that aren't local get the normal checks.
+ */
+private final class LocalTrust: NSObject, URLSessionDelegate, @unchecked Sendable {
+    private let pins: ScanPinStore
+    private let lock = NSLock()
+    private var refused: String?
+
+    init(pins: ScanPinStore) {
+        self.pins = pins
+    }
+
+    /// The host whose certificate wasn't the one remembered, once a connection to it was refused.
+    var refusedHost: String? {
+        lock.lock(); defer { lock.unlock() }
+        return refused
+    }
+
     func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
                     completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
-        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
-              let trust = challenge.protectionSpace.serverTrust,
-              ScannerClient.isLocal(challenge.protectionSpace.host) else {
+        let space = challenge.protectionSpace
+        guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+              let trust = space.serverTrust, let seen = ScanPins.fingerprint(trust) else {
             completionHandler(.performDefaultHandling, nil)
             return
         }
-        completionHandler(.useCredential, URLCredential(trust: trust))
+        switch pins.check(host: space.host, seen: seen) {
+        case .trust, .pinAndTrust:
+            completionHandler(.useCredential, URLCredential(trust: trust))
+        case .changed:
+            let host = ScanPins.key(space.host)
+            lock.lock(); refused = host; lock.unlock()
+            NSLog("PrintJet: %@ showed another certificate than the one remembered; refused", host)
+            completionHandler(.cancelAuthenticationChallenge, nil)
+        case .notLocal:
+            completionHandler(.performDefaultHandling, nil)
+        }
     }
 }

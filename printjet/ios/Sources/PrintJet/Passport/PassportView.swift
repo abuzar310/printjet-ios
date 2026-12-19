@@ -199,7 +199,7 @@ final class PassportEditor: ObservableObject {
         checkTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(160))
             guard !Task.isCancelled else { return }
-            let stats = await Task.detached(priority: .utility) { PassportEngine.stats(shown, fit: fit, frame: frame, color: color) }.value
+            let stats = await Task.detached(priority: .utility) { PassportEngine.stats(shown, fit: fit, frame: frame, color: color, face: face) }.value
             guard !Task.isCancelled else { return }
             self?.checks = PhotoCheck.rows(face: face, fit: fit, preset: preset, frame: frame, removed: removed, stats: stats)
         }
@@ -270,10 +270,11 @@ struct PassportView: View {
                 }
                 .padding(16)
             }
-            .onAppear {
-                // Screenshot mode: the steps and the check, or the sheet and the downloads.
-                guard let target = ["passport-controls": "steps", "passport-downloads": "downloads"][DemoMode.screen ?? ""] else { return }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { proxy.scrollTo(target, anchor: .top) }
+            // Screenshot mode: the steps and the check, or the sheet and the downloads. Scrolled
+            // once the check and the sheet preview have been drawn, as they change the height.
+            .onChange(of: editor.sheetPreview != nil && !editor.checks.isEmpty) { _, ready in
+                guard ready, let target = ["passport-controls": "steps", "passport-downloads": "downloads"][DemoMode.screen ?? ""] else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { proxy.scrollTo(target, anchor: .top) }
             }
         }
         .background(Color.page)
@@ -410,7 +411,7 @@ struct PassportView: View {
             VStack(spacing: 10) {
                 IconBadge(symbol: "person.crop.rectangle", size: 56)
                 Text("Your editor will appear here").font(.headline)
-                Text("Upload a photo and tap Auto-fit face. Then download a 6×4 in print sheet with cut lines, or a single photo for an online form.")
+                Text("Upload a photo and tap Auto-fit face. Then download a 4×6 in print sheet with cut lines, or a single photo for an online form.")
                     .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
             .padding(24)
@@ -476,7 +477,7 @@ struct PassportView: View {
                     Text(editor.preset.dims).font(.caption).foregroundStyle(.secondary)
                 }
 
-                StepLabel(text: "3 · Background color")
+                StepLabel(text: "3 · Background colour")
                 HStack(spacing: 10) {
                     ForEach(PassportColor.all) { c in
                         let rgb = c.rgb
@@ -519,7 +520,7 @@ struct PassportView: View {
                             .resizable().scaledToFit()
                             .frame(maxWidth: 300, maxHeight: 300)
                             .shadow(color: .black.opacity(0.2), radius: 6, y: 2)
-                        Text("\(editor.plan.count) photos · \(editor.plan.sizeText) sheet, ready to cut")
+                        Text("\(editor.plan.count) photos · \(editor.plan.paperText) sheet, ready to cut")
                             .font(.caption2).foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity)
@@ -533,7 +534,7 @@ struct PassportView: View {
                             .disabled(!editor.hasPhoto || state.selected == nil)
                         wide("Download print sheet", "square.and.arrow.down", style: .dark) { downloadSheet() }
                             .disabled(!editor.hasPhoto)
-                        Text("Fits \(editor.plan.count) photos · \(editor.plan.sizeText) @ 300 DPI")
+                        Text("Fits \(editor.plan.count) photos · \(editor.plan.paperText) @ 300 DPI")
                             .font(.caption).foregroundStyle(Color.ok)
                             .frame(maxWidth: .infinity)
                         wide("Download single photo", "photo", style: .ghost) { downloadSingle() }
@@ -637,7 +638,7 @@ struct PassportView: View {
     private func downloadSheet() {
         guard let sheet = editor.printSheet() else { return }
         share(PassportEngine.jpeg(sheet.image, dpi: 300), name: JPEGFile.sheetName(editor.preset, count: sheet.plan.count),
-              done: "Print sheet saved: \(sheet.plan.count) photos on a 6×4 in sheet. Print at 100% (actual size) with “fit to page” off.")
+              done: "Print sheet saved: \(sheet.plan.count) photos on a 4×6 in sheet. Print at 100% (actual size) with “fit to page” off.")
     }
 
     private func downloadCutMarks() {
@@ -776,9 +777,17 @@ struct PassportGuides: View {
             let h = chin - crown, w = h * 0.74
             ctx.stroke(Path(ellipseIn: CGRect(x: size.width / 2 - w / 2, y: crown, width: w, height: h)),
                        with: .color(highlight ?? Color.white.opacity(0.7)), lineWidth: highlight == nil ? 1 : 2)
-            ctx.draw(Text("eye line").font(.system(size: 10)).foregroundStyle(green.opacity(0.95)), at: CGPoint(x: 6, y: eyes - 3), anchor: .bottomLeading)
-            ctx.draw(Text("crown").font(.system(size: 10)).foregroundStyle(blue.opacity(0.85)), at: CGPoint(x: 6, y: crown - 3), anchor: .bottomLeading)
-            ctx.draw(Text("chin").font(.system(size: 10)).foregroundStyle(blue.opacity(0.85)), at: CGPoint(x: 6, y: chin - 3), anchor: .bottomLeading)
+            // Each line's name on a small tag of its colour, readable over hair, skin or wall.
+            func tag(_ name: String, _ y: CGFloat, _ color: Color) {
+                let text = ctx.resolve(Text(name).font(.system(size: 10, weight: .semibold)).foregroundStyle(Color.black))
+                let s = text.measure(in: size)
+                let rect = CGRect(x: 4, y: y - s.height / 2 - 1.5, width: s.width + 10, height: s.height + 3)
+                ctx.fill(Path(roundedRect: rect, cornerRadius: rect.height / 2), with: .color(color))
+                ctx.draw(text, at: CGPoint(x: rect.midX, y: rect.midY), anchor: .center)
+            }
+            tag("crown", crown, blue)
+            tag("eye line", eyes, green)
+            tag("chin", chin, blue)
         }
     }
 }

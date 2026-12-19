@@ -39,10 +39,10 @@ struct HomeView: View {
                             ActionTile(symbol: "text.alignleft", title: "Text", subtitle: "Type or paste")
                         }
                         Button { passport = true } label: {
-                            ActionTile(symbol: "person.crop.square", title: "Passport photo", subtitle: "Passport and visa photos")
+                            ActionTile(symbol: "person.crop.square", title: "Passport photo", subtitle: "ID and visa photos")
                         }
                         Button { state.openTestPage() } label: {
-                            ActionTile(symbol: "slider.horizontal.3", title: "Test page", subtitle: "Check print quality")
+                            ActionTile(symbol: "printer.dotmatrix", title: "Test page", subtitle: "Check print quality")
                         }
                     }
                     .buttonStyle(.plain)
@@ -56,7 +56,7 @@ struct HomeView: View {
                             ActionTile(symbol: "doc.on.doc", title: "Copy", subtitle: "Scan and print")
                         }
                         Button { scanning = true } label: {
-                            ActionTile(symbol: "doc.viewfinder", title: "Scan document", subtitle: "With the iPhone camera")
+                            ActionTile(symbol: "doc.viewfinder", title: "Scan document", subtitle: "With the camera")
                         }
                     }
                     .buttonStyle(.plain)
@@ -141,6 +141,8 @@ struct SideTwoCard: View {
                 waiting(pending)
             } else if case let .done(ok, message)? = state.job {
                 result(ok: ok, message: message)
+            } else if case let .cancelled(_, _, message)? = state.job {
+                result(ok: nil, message: message)
             }
         }
     }
@@ -169,29 +171,31 @@ struct SideTwoCard: View {
             }
             .padding(16)
             HStack(spacing: 12) {
-                Button { state.cancelBacks() } label: { Text("Skip").frame(maxWidth: .infinity) }
-                    .buttonStyle(.bordered)
-                Button { Task { await state.printBacks() } } label: {
-                    if sending {
-                        ProgressView().frame(maxWidth: .infinity)
-                    } else {
+                if sending {
+                    // Side 2 going out from here (no print screen open): stopped here too.
+                    CancelPrintButton()
+                } else {
+                    Button { state.cancelBacks() } label: { Text("Skip").frame(maxWidth: .infinity) }
+                        .buttonStyle(.bordered)
+                    Button { Task { await state.printBacks() } } label: {
                         Text("Print side 2").frame(maxWidth: .infinity)
                     }
+                    .buttonStyle(.borderedProminent)
                 }
-                .buttonStyle(.borderedProminent)
             }
-            .disabled(sending)
             .padding(.horizontal, 16)
             .padding(.bottom, 16)
         }
     }
 
-    private func result(ok: Bool, message: String) -> some View {
+    /// [ok] nil: stopped with Cancel print.
+    private func result(ok: Bool?, message: String) -> some View {
         Card {
             HStack(spacing: 14) {
-                IconBadge(symbol: ok ? "checkmark" : "exclamationmark", size: 44, tint: ok ? .ok : .red)
+                IconBadge(symbol: ok == true ? "checkmark" : ok == nil ? "xmark" : "exclamationmark", size: 44,
+                          tint: ok == true ? .ok : ok == nil ? .secondary : .red)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(ok ? "Printed" : "Didn't print").font(.headline)
+                    Text(ok == true ? "Printed" : ok == nil ? "Print cancelled" : "Didn't print").font(.headline)
                     Text(message).font(.footnote).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 8)
@@ -216,7 +220,7 @@ struct PrinterCard: View {
                 IconBadge(symbol: "printer", size: 48)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(state.selected?.name ?? (state.scanning ? "Looking for printers" : "No printer selected"))
-                        .font(.headline).lineLimit(stacked ? 3 : 1)
+                        .font(.headline).lineLimit(stacked ? 3 : 2)
                     Text(state.selected?.subtitle.nilIfEmpty
                          ?? (state.selected == nil ? "Same Wi-Fi as this iPhone" : "On this network"))
                         .font(.footnote).foregroundStyle(.secondary).lineLimit(stacked ? 3 : 1)
