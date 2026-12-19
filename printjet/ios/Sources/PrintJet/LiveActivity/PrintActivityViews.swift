@@ -12,10 +12,11 @@ import AppIntents
 typealias PrintActivityState = PrintActivityAttributes.ContentState
 
 enum PrintActivityLook {
-    /// PrintJet blue, the app's Color.brand (#1F5EDC).
-    static let brand = Color(red: 0x1F / 255, green: 0x5E / 255, blue: 0xDC / 255)
-    /// A lighter blue that reads on the Dynamic Island's black.
-    static let brandOnBlack = Color(red: 0x5C / 255, green: 0x8F / 255, blue: 0xF6 / 255)
+    /// The app's accent colour, from the environment: Widgets/PrintJetLiveActivity.swift sets
+    /// the job's (its attributes' accent), the app's screenshot mode the app's.
+    static let brand = Color.accentColor
+    /// On the Dynamic Island's black, where the extension sets the accent's dark shade.
+    static let brandOnBlack = Color.accentColor
     /// The app's Color.ok green.
     static let ok = Color(red: 0.11, green: 0.5, blue: 0.23)
 

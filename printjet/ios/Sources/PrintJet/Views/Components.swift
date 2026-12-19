@@ -1,8 +1,10 @@
 import SwiftUI
 
 extension Color {
-    /// PrintJet blue, the same as the Android app (#1F5EDC).
-    static let brand = Color(red: 0x1F / 255, green: 0x5E / 255, blue: 0xDC / 255)
+    /// The accent colour chosen in Settings → Appearance; PrintJet blue (#1F5EDC, the Android
+    /// app's) by default. It comes from the environment, which the app's root sets
+    /// (Theme/ThemeRoot.swift), so every screen repaints at once when it changes.
+    static let brand = Color.accentColor
     static let ok = Color(red: 0.11, green: 0.5, blue: 0.23)
     static let card = Color(uiColor: .secondarySystemGroupedBackground)
     static let page = Color(uiColor: .systemGroupedBackground)

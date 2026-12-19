@@ -46,6 +46,8 @@ struct PrinterStatusSnippet: View {
             }
         }
         .padding(16)
+        // Siri draws the card on its own, outside the app's views: give it the accent here.
+        .themeAccent(.current)
     }
 }
 

@@ -8,8 +8,9 @@ import WidgetKit
  background with containerBackground, the gallery a rounded tile.
  */
 enum WidgetLook {
-    /// PrintJet blue, the app's Color.brand (#1F5EDC).
-    static let brand = Color(red: 0x1F / 255, green: 0x5E / 255, blue: 0xDC / 255)
+    /// The app's accent colour (Color.brand), in the widget's light or dark. The extension can
+    /// only read it through an App Group (ThemeStore), so on the Home Screen it is Blue for now.
+    static var brand: Color { AccentChoice.current.color }
     static let ok = Color(red: 0.11, green: 0.5, blue: 0.23)
 
     static func tint(_ status: PrinterSnapshot.Status) -> Color {

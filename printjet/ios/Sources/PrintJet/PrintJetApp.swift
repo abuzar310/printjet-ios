@@ -4,10 +4,12 @@ import SwiftUI
 struct PrintJetApp: App {
     @StateObject private var state = AppState.shared
 
+    init() { ThemeDemo.prepare() }
+
     var body: some Scene {
         WindowGroup {
             if let screen = DemoMode.screen, DemoMode.showsLiveActivity {
-                LiveActivityGallery(screen: screen)
+                LiveActivityGallery(screen: screen).appTheme()
             } else if DemoMode.showsWidgets {
                 WidgetGallery()
             } else if DemoMode.screen?.hasPrefix("share-sheet") == true {
@@ -17,7 +19,8 @@ struct PrintJetApp: App {
             } else {
                 RootView()
                     .environmentObject(state)
-                    .tint(.brand)
+                    // Settings → Appearance: light or dark and the accent, everywhere (Theme/).
+                    .appTheme()
                     // "Open in PrintJet" from Files, Mail and other apps; web links and text files;
                     // printjet://photos and the like from the widgets (WidgetLinks.swift).
                     .onOpenURL { url in
@@ -71,6 +74,7 @@ struct RootView: View {
             PrintView()
                 .environmentObject(state)
                 .environment(\.hidePrintScreen, hidePrint)
+                .themedPresentation()
         }
         // A newly opened document (or none) shows again.
         .onChange(of: state.document.map { ObjectIdentifier($0) }) { _, _ in printHidden = false }

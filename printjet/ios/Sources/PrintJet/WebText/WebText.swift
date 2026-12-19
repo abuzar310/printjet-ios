@@ -191,7 +191,7 @@ private struct WebTextSheets: ViewModifier {
                 }
             }
             .environmentObject(state)
-            .tint(.brand)
+            .themedPresentation()
         }
     }
 }

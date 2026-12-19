@@ -81,6 +81,9 @@ final class WebPagePDF: NSObject, WKNavigationDelegate {
         let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), configuration: config)
         web.navigationDelegate = self
         web.isUserInteractionEnabled = false
+        // Light, like paper. In the window it would take PrintJet's Dark (or the iPhone's), and a
+        // page that picks dark colours by script as it loads keeps them when printed.
+        web.overrideUserInterfaceStyle = .light
         // In a window but out of sight, so WebKit keeps laying the page out and loading it at full speed.
         if let window = Self.window() {
             web.frame.origin = CGPoint(x: -10_000, y: 0)

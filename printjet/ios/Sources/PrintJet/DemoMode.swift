@@ -11,7 +11,8 @@ enum DemoMode {
     static let screen: String? = {
         let args = ProcessInfo.processInfo.arguments
         guard let i = args.firstIndex(of: "-PJScreen"), i + 1 < args.count else { return nil }
-        return args[i + 1]
+        // `home-accent` and the like are Home and so on in another theme (ThemeDemo.swift).
+        return ThemeDemo.baseScreen(args[i + 1])
     }()
 
     static var isOn: Bool { screen != nil }

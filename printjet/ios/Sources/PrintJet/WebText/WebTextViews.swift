@@ -213,6 +213,7 @@ struct TextComposer: View {
                     Picker("Margins", selection: $margins) {
                         ForEach(TextPages.Margins.allCases) { Text($0.label).tag($0) }
                     }
+                    .remadeForAccent()
                     PaperPicker()
                 }
                 .disabled(working)
@@ -274,6 +275,7 @@ private struct PaperPicker: View {
         Picker("Paper", selection: $state.options.paper) {
             ForEach(Paper.allCases) { Text($0.label).tag($0) }
         }
+        .remadeForAccent()
     }
 }
 

@@ -31,6 +31,9 @@ struct PrintActivityAttributes: ActivityAttributes {
     /// The document's name.
     var title: String
     var printer: String
+    /// The app's accent colour (AccentChoice), read when the job starts: the extension can't
+    /// read the app's settings.
+    var accent: String? = AccentChoice.current.rawValue
 }
 
 extension PrintActivityAttributes.ContentState {

@@ -21,7 +21,9 @@ struct ShareSheetView: View {
                     }
                 }
         }
-        .tint(.brand)
+        // The extension can't read the app's settings (no App Group, see ThemeStore), so this is
+        // Blue there; in the app's screenshot mode it is the app's accent.
+        .themeAccent(.current)
         .sensoryFeedback(.success, trigger: isSent)
         .sensoryFeedback(.warning, trigger: isCancelled) { _, now in now }
         .alert("Cancel this print?", isPresented: $confirmCancel) {
