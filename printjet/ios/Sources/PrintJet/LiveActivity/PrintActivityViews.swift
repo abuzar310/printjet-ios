@@ -25,7 +25,13 @@ enum PrintActivityLook {
         case .turnOver: return .orange
         case .done: return onBlack ? .green : ok
         case .failed: return .red
+        case .cancelled: return onBlack ? Color(white: 0.7) : .secondary
         }
+    }
+
+    /// Cancel's red, lighter on the Dynamic Island's black.
+    static func cancelRed(onBlack: Bool) -> Color {
+        onBlack ? Color(red: 1, green: 0.45, blue: 0.42) : .red
     }
 }
 
@@ -50,7 +56,7 @@ struct PrintActivitySteps: View {
     var state: PrintActivityState
     var onBlack = false
 
-    private enum Step { case done, active, waiting, failed }
+    private enum Step { case done, active, waiting, failed, stopped }
 
     private var steps: [Step] {
         let count = state.sides > 1 ? 3 : 2
@@ -63,14 +69,15 @@ struct PrintActivitySteps: View {
         case (.turnOver, _): finished = 1
         case (.done, false): finished = 2
         case (.done, true): finished = state.side == 2 ? 3 : 1
-        case (.failed, false): finished = 1
-        case (.failed, true): finished = state.side == 2 ? 2 : 0
+        case (.failed, false), (.cancelled, false): finished = 1
+        case (.failed, true), (.cancelled, true): finished = state.side == 2 ? 2 : 0
         }
         return (0..<count).map { i in
             if i < finished { return .done }
             if i == finished {
                 switch state.stage {
                 case .failed: return .failed
+                case .cancelled: return .stopped
                 case .done: return .waiting
                 default: return .active
                 }
@@ -80,7 +87,7 @@ struct PrintActivitySteps: View {
     }
 
     var body: some View {
-        let tint = PrintActivityLook.tint(state.stage == .failed ? .sending : state.stage, onBlack: onBlack)
+        let tint = PrintActivityLook.tint(state.stage == .failed || state.stage == .cancelled ? .sending : state.stage, onBlack: onBlack)
         HStack(spacing: 4) {
             ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
                 Capsule()
@@ -97,6 +104,7 @@ struct PrintActivitySteps: View {
         case .active: return tint.opacity(0.4)
         case .waiting: return (onBlack ? Color.white : Color.primary).opacity(0.15)
         case .failed: return .red
+        case .stopped: return (onBlack ? Color.white : Color.primary).opacity(0.45)
         }
     }
 }
@@ -108,8 +116,10 @@ struct PrintActivityButtons: View {
     var body: some View {
         HStack(spacing: 8) {
             Button(intent: SkipSideTwoIntent()) {
+                // A minimum width: Print side 2 has layout priority, and a one-line Text with only a
+                // maximum width would give it every point, so Skip disappeared (0.6.0 screenshots).
                 Text("Skip")
-                    .frame(maxWidth: .infinity, minHeight: 34)
+                    .frame(minWidth: 76, maxWidth: .infinity, minHeight: 34)
                     .foregroundStyle(onBlack ? Color.white : Color.primary)
                     .background((onBlack ? Color.white : Color.primary).opacity(onBlack ? 0.18 : 0.1), in: Capsule())
             }
@@ -124,6 +134,28 @@ struct PrintActivityButtons: View {
         .buttonStyle(.plain)
         .font(.subheadline.weight(.semibold))
         .lineLimit(1)
+    }
+}
+
+/// Cancel on the Lock Screen and the Dynamic Island while the job is prepared or sent. Runs
+/// CancelPrintIntent in the app's process (PrintActivity.swift).
+struct PrintActivityCancelButton: View {
+    var onBlack = false
+
+    var body: some View {
+        let red = PrintActivityLook.cancelRed(onBlack: onBlack)
+        Button(intent: CancelPrintIntent()) {
+            Label("Cancel", systemImage: "xmark")
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 34)
+                .foregroundStyle(red)
+                .background(red.opacity(onBlack ? 0.24 : 0.14), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .accessibilityLabel("Cancel print")
     }
 }
 
@@ -149,11 +181,18 @@ struct PrintActivityLockScreen: View {
                 }
                 Spacer(minLength: 0)
             }
-            Text(state.detail(stale: stale))
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
+            // Cancel sits beside the detail, so the headline and the job's name keep the width.
+            HStack(spacing: 12) {
+                Text(state.detail(stale: stale))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(state.stage == .cancelled ? 3 : 2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if state.canCancel {
+                    PrintActivityCancelButton()
+                }
+            }
             if state.stage == .turnOver {
                 PrintActivityButtons()
             } else {
@@ -206,17 +245,22 @@ enum PrintActivityIsland {
         var stale = false
         var body: some View {
             VStack(alignment: .leading, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(state.headline)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white)
-                    Text(state.detail(stale: stale))
-                        .font(.caption)
-                        .foregroundStyle(.white.opacity(0.7))
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(state.headline)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                        Text(state.detail(stale: stale))
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.7))
+                            .lineLimit(state.stage == .cancelled ? 3 : 2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if state.canCancel {
+                        PrintActivityCancelButton(onBlack: true)
+                    }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
                 if state.stage == .turnOver {
                     PrintActivityButtons(onBlack: true)
                 } else {

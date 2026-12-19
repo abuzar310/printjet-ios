@@ -170,9 +170,15 @@ final class PrintDocument {
     @MainActor
     func writePDF(faces: [Face], options: PrintOptions, to url: URL) async throws {
         let renderer = self.renderer
-        try await Task.detached(priority: .userInitiated) {
+        let drawing = Task.detached(priority: .userInitiated) {
             try renderer.writePDF(faces: faces, options: options, to: url)
-        }.value
+        }
+        // Cancel print: the drawing stops between pages.
+        try await withTaskCancellationHandler {
+            try await drawing.value
+        } onCancel: {
+            drawing.cancel()
+        }
     }
 
     /// Writes the job PDF to a new temporary file on this thread (the share sheet's system

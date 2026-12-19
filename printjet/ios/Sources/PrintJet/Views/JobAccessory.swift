@@ -68,8 +68,10 @@ struct JobAccessory: View {
     }
 
     private var isDone: Bool {
-        if case .done? = job { return true }
-        return false
+        switch job {
+        case .done?, .cancelled?: return true
+        default: return false
+        }
     }
 
     private var inFlight: Bool {
@@ -83,6 +85,7 @@ struct JobAccessory: View {
         switch job {
         case .turnOver?: return "arrow.triangle.2.circlepath"
         case .done(let ok, _)?: return ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill"
+        case .cancelled?: return "xmark.circle.fill"
         default: return "printer.fill"
         }
     }
@@ -91,6 +94,7 @@ struct JobAccessory: View {
         switch job {
         case .turnOver?: return .orange
         case .done(let ok, _)?: return ok ? .ok : .red
+        case .cancelled?: return .secondary
         default: return .brand
         }
     }
@@ -102,6 +106,7 @@ struct JobAccessory: View {
         case .sending?: return "Sending to printer"
         case .turnOver?: return "Turn the stack over"
         case .done(let ok, _)?: return ok ? "Sent to printer" : "Print failed"
+        case .cancelled?: return "Print cancelled"
         case nil: return title
         }
     }
@@ -141,6 +146,8 @@ enum JobFeedback {
             return .warning
         case .done(let ok, _)?:
             return ok ? .success : .error
+        case .cancelled?:
+            return .warning
         case nil:
             return nil
         }

@@ -127,9 +127,9 @@ struct HistoryRow: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            Image(systemName: entry.ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+            Image(systemName: entry.ok ? "checkmark.circle.fill" : entry.cancelled == true ? "xmark.circle.fill" : "exclamationmark.circle.fill")
                 .font(.title3)
-                .foregroundStyle(entry.ok ? Color.ok : Color.red)
+                .foregroundStyle(entry.ok ? Color.ok : entry.cancelled == true ? Color.secondary : Color.red)
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.title).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                 // One line when it fits. Otherwise the time goes under the pages and printer, so

@@ -73,7 +73,7 @@ jobs:
           }
           xcrun simctl ui "$DEVICE" appearance light
           n=1
-          for s in home passport-tool passport-controls passport-downloads passport printers photos document pages page-picker page-picker-grid photos-none layout sides size paper booklet turnover done share-sheet home-side2 live-activity live-activity-turnover widgets activity settings scan copy intent-check-printer web web-preview text text-preview passport-camera docscan docscan-original printer-ink ipp-sending; do
+          for s in home passport-tool passport-controls passport-downloads passport printers photos document pages page-picker page-picker-grid photos-none layout sides size paper booklet turnover done share-sheet home-side2 live-activity live-activity-turnover widgets activity settings scan copy scan-cert intent-check-printer web web-preview text text-preview passport-camera docscan docscan-original printer-ink ipp-sending job-sending job-cancel-confirm job-cancelled live-activity-cancel share-sheet-sending; do
             shoot "$s" "$(printf %02d $n)-$s"; n=$((n+1))
           done
           xcrun simctl ui "$DEVICE" appearance dark
@@ -83,6 +83,8 @@ jobs:
           shoot share-sheet "$(printf %02d $n)-share-sheet-dark"; n=$((n+1))
           shoot docscan "$(printf %02d $n)-docscan-dark"; n=$((n+1))
           shoot live-activity "$(printf %02d $n)-live-activity-dark"; n=$((n+1))
+          shoot job-sending "$(printf %02d $n)-job-sending-dark"; n=$((n+1))
+          shoot job-cancelled "$(printf %02d $n)-job-cancelled-dark"; n=$((n+1))
           shoot widgets "$(printf %02d $n)-widgets-dark"
           n=$((n+1)); shoot printer-ink "$(printf %02d $n)-printer-ink-dark"
           n=$((n+1)); shoot intent-check-printer "$(printf %02d $n)-intent-check-printer-dark"

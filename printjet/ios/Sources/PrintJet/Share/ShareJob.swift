@@ -21,6 +21,8 @@ final class ShareJob: NSObject, ObservableObject {
         case sending
         case sent(String)
         case failed(String)
+        /// Cancel print while sending: what happened.
+        case cancelled(String)
     }
 
     struct SavedPrinter: Equatable {
@@ -71,6 +73,10 @@ final class ShareJob: NSObject, ObservableObject {
     var onClose: ((Bool) -> Void)?
 
     private let persists: Bool
+    /// The job being prepared and handed to AirPrint, so Cancel can stop it.
+    private var printing: Task<Void, Never>?
+    /// AirPrint has the job: from here iOS owns it.
+    private var handedOff = false
 
     private enum Keys {
         static let printerURL = "sharePrinterURL"
@@ -332,7 +338,8 @@ final class ShareJob: NSObject, ObservableObject {
         let o = jobOptions
         phase = .sending
         error = nil
-        Task {
+        handedOff = false
+        printing = Task {
             // Lets "Sending" show before the PDF is drawn.
             try? await Task.sleep(for: .milliseconds(50))
             let plan = doc.plan(options: o, selected: [], printerDuplex: false)
@@ -340,10 +347,14 @@ final class ShareJob: NSObject, ObservableObject {
             do {
                 try await doc.writePDF(faces: plan.faces, options: o, to: pdf)
             } catch {
+                // Cancelled: cancelPrint() has said so.
+                guard !Task.isCancelled, self.phase == .sending else { return }
                 self.phase = .ready
                 self.error = "Couldn't prepare the pages: \(error.localizedDescription)"
                 return
             }
+            guard !Task.isCancelled, self.phase == .sending else { return }
+            self.handedOff = true
             let target = Printer(id: saved.url.absoluteString, name: saved.name, url: saved.url, location: nil, model: nil,
                                  color: nil, duplex: nil, formats: [], isManual: false)
             Printing.send(pdf, title: doc.title, photos: doc.isPhotos, options: o, duplex: nil, to: target) { [weak self] ok, message in
@@ -398,6 +409,25 @@ final class ShareJob: NSObject, ObservableObject {
     func cancel() {
         guard phase != .sending else { return }
         onClose?(false)
+    }
+
+    /// Cancel print while sending. Before AirPrint has the job it stops cleanly; after, iOS owns
+    /// the job and gives apps no way to cancel it, so the sheet says where to.
+    func cancelPrint() {
+        guard phase == .sending else { return }
+        printing?.cancel()
+        printing = nil
+        phase = .cancelled(handedOff ? Printing.cannotCancel : "Nothing was sent to the printer.")
+    }
+
+    /// Back to the sheet after a cancelled print.
+    func printAgain() {
+        if case .cancelled = phase { phase = .ready }
+    }
+
+    /// Screenshot mode: the sheet while the job goes out.
+    func installDemoSending() {
+        phase = .sending
     }
 }
 

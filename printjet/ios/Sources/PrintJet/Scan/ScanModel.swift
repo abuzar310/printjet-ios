@@ -342,8 +342,9 @@ final class ScanModel: ObservableObject {
 
     // MARK: - Screenshot mode
 
-    /// Sample scanner and pages for `-PJScreen scan` / `copy`.
-    func installDemo(pages images: [UIImage]) {
+    /// Sample scanner and pages for `-PJScreen scan` / `copy`. [certificateChanged] shows the card
+    /// for a scanner whose HTTPS certificate isn't the one remembered (`scan-cert`).
+    func installDemo(pages images: [UIImage], certificateChanged: Bool = false) {
         let demo = Scanner(id: "demo-hp", name: "HP Smart Tank 580-590 series", base: URL(string: "https://192.168.1.58:443/eSCL")!)
         scanners = [demo]
         printer = nil
@@ -363,6 +364,7 @@ final class ScanModel: ObservableObject {
             return ScanFiles.page(image: url, dpi: 150)
         }
         if pages.count > 1 { pages[1].rotation = 90 }
+        if certificateChanged { phase = .certificateChanged(host: "192.168.1.58") }
     }
 }
 

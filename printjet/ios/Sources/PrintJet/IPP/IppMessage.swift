@@ -33,7 +33,11 @@ enum IppTag {
 enum IppOperation: UInt16 {
     case printJob = 0x0002
     case validateJob = 0x0004
+    case createJob = 0x0005
+    case sendDocument = 0x0006
+    case cancelJob = 0x0008
     case getJobAttributes = 0x0009
+    case getJobs = 0x000A
     case getPrinterAttributes = 0x000B
 }
 
@@ -41,8 +45,13 @@ enum IppOperation: UInt16 {
 /// whatever is added. [encoded] ends it.
 struct IppRequest {
     private(set) var bytes: [UInt8] = []
+    /// Where the job-id's four value bytes are, so a request written ahead (Send-Document before
+    /// Create-Job has answered) can be given the real id in place.
+    private(set) var jobIDValueOffset: Int?
 
-    init(_ operation: IppOperation, printerURI: String, version: UInt16 = 0x0101, requestID: UInt32 = 1) {
+    /// A request for one job carries [jobID] right after printer-uri: the target comes before
+    /// the other operation attributes (RFC 8011 §4.1.5).
+    init(_ operation: IppOperation, printerURI: String, jobID: Int? = nil, version: UInt16 = 0x0101, requestID: UInt32 = 1) {
         u16(version)
         u16(operation.rawValue)
         u32(requestID)
@@ -50,6 +59,10 @@ struct IppRequest {
         string(IppTag.charset, "attributes-charset", "utf-8")
         string(IppTag.language, "attributes-natural-language", "en")
         string(IppTag.uri, "printer-uri", printerURI)
+        if let jobID {
+            integer("job-id", Int32(clamping: jobID))
+            jobIDValueOffset = bytes.count - 4
+        }
         string(IppTag.name, "requesting-user-name", "PrintJet")
     }
 
@@ -74,7 +87,20 @@ struct IppRequest {
         u16(4); u32(UInt32(bitPattern: value))
     }
 
+    mutating func boolean(_ name: String, _ value: Bool) {
+        let n = Array(name.utf8)
+        bytes.append(IppTag.boolean)
+        u16(UInt16(n.count)); bytes += n
+        u16(1); bytes.append(value ? 1 : 0)
+    }
+
     var encoded: Data { Data(bytes + [IppTag.end]) }
+
+    /// A job-id as its four value bytes, to write over [jobIDValueOffset].
+    static func jobIDBytes(_ id: Int) -> [UInt8] {
+        let v = UInt32(bitPattern: Int32(clamping: id))
+        return [UInt8(v >> 24), UInt8((v >> 16) & 0xFF), UInt8((v >> 8) & 0xFF), UInt8(v & 0xFF)]
+    }
 
     private mutating func u16(_ v: UInt16) { bytes += [UInt8(v >> 8), UInt8(v & 0xFF)] }
     private mutating func u32(_ v: UInt32) { bytes += [UInt8(v >> 24), UInt8((v >> 16) & 0xFF), UInt8((v >> 8) & 0xFF), UInt8(v & 0xFF)] }
@@ -107,6 +133,8 @@ struct IppResponse {
     var status: UInt16
     var requestID: UInt32
     var attributes: [String: [IppValue]]
+    /// Each job group on its own (Get-Jobs answers one per job).
+    var jobs: [[String: [IppValue]]] = []
 
     var ok: Bool { status <= 0x00FF }
 
@@ -127,13 +155,18 @@ struct IppResponse {
             requestID: UInt32(u16(4)) << 16 | UInt32(u16(6)), attributes: [:])
         var i = 8
         var current = ""
+        var group: UInt8 = 0
         // Inside a collection (media-col and the like): skipped, but nesting is followed.
         var depth = 0
         while i < b.count {
             let tag = b[i]
             i += 1
             if tag == IppTag.end { break }
-            if tag < 0x10 { continue }
+            if tag < 0x10 {
+                group = tag
+                if tag == IppTag.jobGroup { out.jobs.append([:]) }
+                continue
+            }
             guard i + 2 <= b.count else { break }
             let nameLen = u16(i)
             i += 2
@@ -158,7 +191,11 @@ struct IppResponse {
             if depth > 0 { continue }
             if !name.isEmpty { current = name }
             guard !current.isEmpty else { continue }
-            out.attributes[current, default: []].append(decode(tag, raw))
+            let value = decode(tag, raw)
+            out.attributes[current, default: []].append(value)
+            if group == IppTag.jobGroup, !out.jobs.isEmpty {
+                out.jobs[out.jobs.count - 1][current, default: []].append(value)
+            }
         }
         return out
     }
@@ -176,8 +213,19 @@ struct IppResponse {
             return raw.count == 9 ? .resolution(x: int32(0), y: int32(4), perInch: raw[8] == 3) : .other
         case IppTag.rangeOfInteger:
             return raw.count == 8 ? .range(int32(0), int32(4)) : .other
-        case 0x30, 0x35...0x36, 0x40...0x49:
-            // octetString, text/name with or without language, keyword, uri, charset, mime…
+        case 0x35...0x36:
+            // text/name with language: the language, then the text, each after a two-byte length
+            // (RFC 8010 §3.9). Read whole, a job-name or user name never matched what was sent.
+            if raw.count >= 4 {
+                let at = 2 + (Int(raw[0]) << 8 | Int(raw[1]))
+                if raw.count >= at + 2 {
+                    let end = at + 2 + (Int(raw[at]) << 8 | Int(raw[at + 1]))
+                    if raw.count >= end { return .string(String(decoding: raw[(at + 2)..<end], as: UTF8.self)) }
+                }
+            }
+            return .string(String(decoding: raw, as: UTF8.self))
+        case 0x30, 0x40...0x49:
+            // octetString, text/name without language, keyword, uri, charset, mime…
             return .string(String(decoding: raw, as: UTF8.self))
         default:
             return .other
@@ -189,6 +237,9 @@ enum IppStatus {
     static let versionNotSupported: UInt16 = 0x0503
     static let operationNotSupported: UInt16 = 0x0501
     static let attributesNotSupported: UInt16 = 0x040B
+    /// Cancel-Job on a job that has already finished (or can't be stopped now).
+    static let notPossible: UInt16 = 0x0404
+    static let notFound: UInt16 = 0x0406
 
     /// The same wording as the Android app.
     static func name(_ code: UInt16) -> String {

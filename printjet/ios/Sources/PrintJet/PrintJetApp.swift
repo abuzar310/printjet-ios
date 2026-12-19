@@ -10,7 +10,7 @@ struct PrintJetApp: App {
                 LiveActivityGallery(screen: screen)
             } else if DemoMode.showsWidgets {
                 WidgetGallery()
-            } else if DemoMode.screen == "share-sheet" {
+            } else if DemoMode.screen?.hasPrefix("share-sheet") == true {
                 ShareSheetDemo()
             } else if DemoMode.screen == "intent-check-printer" {
                 IntentSnippetGallery()

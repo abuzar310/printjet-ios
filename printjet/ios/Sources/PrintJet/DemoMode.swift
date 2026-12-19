@@ -97,10 +97,19 @@ enum DemoMode {
             // A job going straight to the HP over IPP, as raster.
             state.open(document())
             IppCenter.shared.installDemoJob()
+        case "job-sending", "job-cancel-confirm", "job-cancelled":
+            // Two-sided by hand, side 1 going to the HP over IPP (the job screen's Cancel print),
+            // the question it asks, and the job after the printer cancelled it.
+            o.sides = .manual
+            state.open(document())
+            if screen == "job-cancelled" { IppCenter.shared.installDemoCancelled() } else { IppCenter.shared.installDemoJob() }
         case "scan", "copy":
             // Three pages from the sample document, the second turned.
             let doc = document()
             ScanModel.shared.installDemo(pages: (0..<min(3, doc.pageCount)).map { doc.renderer.thumbnail($0, height: 900) })
+        case "scan-cert":
+            // The scanner showed another certificate than the one remembered (ScanPins).
+            ScanModel.shared.installDemo(pages: [], certificateChanged: true)
         case "web", "web-preview", "text", "text-preview":
             WebText.demo(screen, state: state)
         case "home-side2":
@@ -113,14 +122,19 @@ enum DemoMode {
         IppCenter.shared.installDemo(printerID: "demo-hp")
         if screen == "ipp-sending" { state.job = .sending(side: 1, of: 1) }
         if screen == "turnover" { state.job = .turnOver(sheets: 2) }
-        if screen == "done" { state.job = .done(ok: true, message: "Both sides printed on HP Smart Tank 580-590 series.") }
+        if screen == "done" { state.job = .done(ok: true, message: "Both sides sent to HP Smart Tank 580-590 series.") }
+        if screen == "job-sending" || screen == "job-cancel-confirm" { state.job = .sending(side: 1, of: 2) }
+        if screen == "job-cancelled" {
+            let report = StopReport(kind: .stopped, sheetsDone: 1, jobState: 7)
+            state.job = .cancelled(side: 1, of: 2, message: report.message(sheets: 3, part: .sideOne))
+        }
     }
 
     /// The widgets screen draws the Home and Lock Screen widgets instead of the app (WidgetGallery).
     static var showsWidgets: Bool { screen == "widgets" }
 
     /// The scan screen to open from Home: `-PJScreen scan` or `copy`.
-    static var scanMode: ScanMode? { screen.flatMap(ScanMode.init(rawValue:)) }
+    static var scanMode: ScanMode? { screen == "scan-cert" ? .scan : screen.flatMap(ScanMode.init(rawValue:)) }
 
     /// The Live Activity screens draw the activity instead of the app (LiveActivityGallery).
     static var showsLiveActivity: Bool { screen?.hasPrefix("live-activity") == true }
@@ -286,7 +300,7 @@ enum DemoMode {
  extension's own views (PrintActivityViews.swift) on a Lock Screen and in Dynamic Island shapes
  like the system's: expanded, compact and minimal, while sending, at the turn-over and when done.
  Scaled down to fit one screen. `-PJScreen live-activity-turnover` shows the turn-over alone at
- full size.
+ full size; `live-activity-cancel` its Cancel button while sending and the cancelled job.
  */
 struct LiveActivityGallery: View {
     typealias State = PrintActivityAttributes.ContentState
@@ -299,9 +313,19 @@ struct LiveActivityGallery: View {
             ("Sending", State(stage: .sending, side: 1, sides: 2, sheets: 3)),
             ("Turn over", State(stage: .turnOver, side: 1, sides: 2, sheets: 3)),
             ("Done", State(stage: .done, side: 2, sides: 2, sheets: 3,
-                           message: "Both sides printed on HP Smart Tank 580-590 series.")),
+                           message: "Both sides sent to HP Smart Tank 580-590 series.")),
         ]
-        return screen == "live-activity-turnover" ? [all[1]] : all
+        switch screen {
+        case "live-activity-turnover":
+            return [all[1]]
+        case "live-activity-cancel":
+            // Cancel while side 1 goes out, then the activity as it ends.
+            let stopped = StopReport(kind: .stopped, sheetsDone: 1, jobState: 7).message(sheets: 3, part: .sideOne)
+            return [("Sending", State(stage: .sending, side: 1, sides: 2, sheets: 3, percent: 60)),
+                    ("Cancelled", State(stage: .cancelled, side: 1, sides: 2, sheets: 3, message: stopped))]
+        default:
+            return all
+        }
     }
 
     var body: some View {
@@ -382,23 +406,27 @@ struct LiveActivityGallery: View {
     }
 }
 
-/// Shows [content] at its own size, scaled down if it doesn't fit.
+/// Shows [content] at its own size, scaled down if it doesn't fit. Measured with
+/// onGeometryChange: the preference-based version never scaled, so the gallery's Done section
+/// fell off the bottom of the screenshot.
 private struct FitToScreen<Content: View>: View {
     @ViewBuilder var content: Content
     @State private var natural = CGSize.zero
+    @State private var room = CGSize.zero
+
+    private var scale: CGFloat {
+        guard natural.width > 0, natural.height > 0, room.height > 0 else { return 1 }
+        return min(1, room.height / natural.height, room.width / natural.width)
+    }
 
     var body: some View {
-        GeometryReader { geo in
-            let scale = natural.height > 0
-                ? min(1, geo.size.height / natural.height, geo.size.width / max(natural.width, 1))
-                : 1
-            // Measured on the content itself (the size before scaling, so no feedback loop): the
-            // preference round trip used before never delivered a size, so nothing was scaled.
-            content
-                .fixedSize()
-                .onGeometryChange(for: CGSize.self) { $0.size } action: { natural = $0 }
-                .scaleEffect(scale, anchor: .top)
-                .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
-        }
+        Color.clear
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { room = $0 }
+            .overlay(alignment: .top) {
+                content
+                    .fixedSize()
+                    .onGeometryChange(for: CGSize.self) { $0.size } action: { natural = $0 }
+                    .scaleEffect(scale, anchor: .top)
+            }
     }
 }

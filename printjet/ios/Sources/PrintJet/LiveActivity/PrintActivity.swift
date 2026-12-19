@@ -13,7 +13,7 @@ import AppIntents
 struct PrintActivityAttributes: ActivityAttributes {
     struct ContentState: Codable, Hashable {
         enum Stage: String, Codable, Hashable {
-            case preparing, sending, turnOver, done, failed
+            case preparing, sending, turnOver, done, failed, cancelled
         }
         var stage: Stage
         /// Two-sided by hand: which side is printing (1 or 2) of how many (1 or 2). When the job
@@ -44,17 +44,21 @@ extension PrintActivityAttributes.ContentState {
         case .turnOver: return sheets == 1 ? "Turn the sheet over" : "Turn the stack over"
         case .done: return "Printed"
         case .failed: return "Didn't print"
+        case .cancelled: return "Cancelled"
         }
     }
+
+    /// The job can still be stopped from the Lock Screen and the Dynamic Island.
+    var canCancel: Bool { stage == .preparing || stage == .sending }
 
     var detail: String {
         switch stage {
         case .preparing, .sending: return "You can leave PrintJet. This keeps going."
         case .turnOver:
-            return sheets == 1
-                ? "When the sheet is out, put it back in the tray turned over, then tap Print side 2."
-                : "When all \(sheets) sheets are out, put the stack back in the tray, then tap Print side 2."
-        case .done, .failed: return message
+            if sheets == 1 { return "When the sheet is out, put it back in the tray turned over, then tap Print side 2." }
+            let which = sheets == 2 ? "both" : "all \(sheets)"
+            return "When \(which) sheets are out, put the stack back in the tray, then tap Print side 2."
+        case .done, .failed, .cancelled: return message
         }
     }
 
@@ -75,6 +79,7 @@ extension PrintActivityAttributes.ContentState {
         case .turnOver: return "Turn over"
         case .done: return "Printed"
         case .failed: return "Failed"
+        case .cancelled: return "Cancelled"
         }
     }
 
@@ -85,6 +90,7 @@ extension PrintActivityAttributes.ContentState {
         case .turnOver: return "arrow.triangle.2.circlepath"
         case .done: return "checkmark.circle.fill"
         case .failed: return "exclamationmark.triangle.fill"
+        case .cancelled: return "xmark.circle.fill"
         }
     }
 }
@@ -112,6 +118,22 @@ struct SkipSideTwoIntent: LiveActivityIntent {
     func perform() async throws -> some IntentResult {
         #if !WIDGET_EXTENSION
         AppState.shared.cancelBacks()
+        #endif
+        return .result()
+    }
+}
+
+/// "Cancel" on the Live Activity while a job is prepared or sent: the same Cancel print as the
+/// job screen's, run in the app's process (stops the upload, IPP Cancel-Job at the printer). The
+/// activity then ends showing "Cancelled".
+struct CancelPrintIntent: LiveActivityIntent {
+    static var title: LocalizedStringResource = "Cancel print"
+    static var description = IntentDescription("Stops the print job and asks the printer to cancel it.")
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        #if !WIDGET_EXTENSION
+        await AppState.shared.cancelJob()
         #endif
         return .result()
     }
