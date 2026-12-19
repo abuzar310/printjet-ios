@@ -80,6 +80,9 @@ final class WebPageRenderer: NSObject, WKNavigationDelegate {
         let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 1100), configuration: config)
         web.navigationDelegate = self
         web.isUserInteractionEnabled = false
+        // Light, like paper, also with the iPhone in dark mode: a page that picks dark colours by
+        // script as it loads keeps them when printed.
+        web.overrideUserInterfaceStyle = .light
         web.alpha = 0
         // In a window, WebKit lays the page out and loads its pictures as it would on screen.
         host?.insertSubview(web, at: 0)
