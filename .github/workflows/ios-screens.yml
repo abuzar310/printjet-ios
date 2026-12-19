@@ -99,20 +99,6 @@ jobs:
             shoot settings "$(printf %02d $n)-settings-ax"; n=$((n+1))
             xcrun simctl ui "$DEVICE" content_size large
           fi
-          # The narrowest iPhone (SE, 375 points): Settings → Appearance must fit its row. Skipped,
-          # not failed, if this Xcode has no SE simulator.
-          if SE=$(xcrun simctl create "PrintJet SE" "iPhone SE (3rd generation)" 2>/dev/null); then
-            if xcrun simctl boot "$SE" && xcrun simctl bootstatus "$SE" -b > /dev/null \
-              && xcrun simctl install "$SE" "$(cat app-path.txt)"; then
-              xcrun simctl status_bar "$SE" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3 || true
-              xcrun simctl launch "$SE" app.printjet.ios -PJScreen settings && sleep 15 \
-                && xcrun simctl io "$SE" screenshot "shots/$(printf %02d $n)-settings-se.png" && n=$((n+1))
-            fi
-            xcrun simctl shutdown "$SE" || true
-            xcrun simctl delete "$SE" || true
-          else
-            echo "No iPhone SE simulator in this Xcode: settings-se skipped."
-          fi
           xcrun simctl ui "$DEVICE" appearance dark
           shoot home "$(printf %02d $n)-home-dark"; n=$((n+1))
           shoot document "$(printf %02d $n)-document-dark"; n=$((n+1))

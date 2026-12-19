@@ -8,6 +8,11 @@ extension View {
     /// The chosen accent for a sheet or full-screen cover's content. Their light or dark comes
     /// from the window (AppThemeRoot), which every presentation inherits.
     func themedPresentation() -> some View { modifier(ThemedPresentation()) }
+
+    /// For a menu-style Picker, whose button (drawn by UIKit) keeps the accent it was made with
+    /// when the accent changes; switches, buttons and Menus take the new one by themselves. A
+    /// new picker is made for each accent.
+    func remadeForAccent() -> some View { modifier(RemadeForAccent()) }
 }
 
 /**
@@ -40,6 +45,14 @@ private struct ThemedPresentation: ViewModifier {
 
     func body(content: Content) -> some View {
         content.themeAccent(accent)
+    }
+}
+
+private struct RemadeForAccent: ViewModifier {
+    @AppStorage(ThemeStore.accentKey, store: ThemeStore.defaults) private var accent: AccentChoice = .blue
+
+    func body(content: Content) -> some View {
+        content.id(accent)
     }
 }
 
