@@ -107,6 +107,8 @@ final class WordToPdf: NSObject, WKNavigationDelegate {
         config.allowsInlineMediaPlayback = false
         config.dataDetectorTypes = []
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        // Table shading, highlights and coloured paragraphs print (the CSS asks for exact colours too).
+        config.preferences.shouldPrintBackgrounds = true
         if let rules = await Self.blockRules() { config.userContentController.add(rules) }
         if cancelled { throw CancellationError() }
 
@@ -286,7 +288,8 @@ final class WordToPdf: NSObject, WKNavigationDelegate {
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard webView === self.webView else { return }
-        resume(.failure(WordError("The document couldn't be laid out (it needed more memory than the iPhone gave it).")))
+        // Out of memory, or iOS stopped it while PrintJet was in the background.
+        resume(.failure(WordError("The document couldn't be laid out: the iPhone stopped the page engine. Try again.")))
     }
 
     private func failed(_ webView: WKWebView, _ error: Error) {
