@@ -1,6 +1,7 @@
 import UIKit
 import WebKit
 import CoreText
+import ImageIO
 
 /// What a conversion made, besides the PDF file.
 struct WordResult {
@@ -156,7 +157,7 @@ final class WordToPdf: NSObject, WKNavigationDelegate {
         var state = ""
         while clock.now < until {
             if cancelled { throw CancellationError() }
-            state = (try? await web.evaluateJavaScript("window.__pjLayout || ''")) as? String ?? ""
+            state = (try? await web.evaluateJavaScript("typeof window.__pjLayout === 'string' ? window.__pjLayout : ''")) as? String ?? ""
             if !state.isEmpty && state != "running" { break }
             try await Task.sleep(for: .milliseconds(100))
         }
@@ -165,8 +166,10 @@ final class WordToPdf: NSObject, WKNavigationDelegate {
         let diagnostics = "layout \(state.isEmpty ? "none" : state); \(measured); thickened \(thickened)"
 
         if cancelled { throw CancellationError() }
-        let pages = try write(web, doc: doc, images: images, to: pdf)
-        return WordResult(page: doc.page, title: doc.title, notes: doc.notes, hasPageNumbers: doc.hasPageNumbers,
+        let (pages, laidOut) = try write(web, doc: doc, images: images, to: pdf)
+        var notes = doc.notes
+        if laidOut > pages { notes.append("Only the first \(pages) of \(laidOut) pages were converted.") }
+        return WordResult(page: doc.page, title: doc.title, notes: notes, hasPageNumbers: doc.hasPageNumbers,
                           pages: pages, diagnostics: diagnostics)
     }
 
@@ -216,7 +219,7 @@ final class WordToPdf: NSObject, WKNavigationDelegate {
                         for band in [f.header, f.footer, f.firstHeader, f.firstFooter, f.evenHeader, f.evenFooter] {
                             for slot in band.values {
                                 guard let pic = slot.image, images[pic.url] == nil, let part = doc.media[pic.url],
-                                      let bytes = pkg.bytes(part), let image = UIImage(data: bytes) else { continue }
+                                      let bytes = pkg.bytes(part), let image = furnitureImage(bytes) else { continue }
                                 images[pic.url] = image
                             }
                         }
@@ -232,17 +235,39 @@ final class WordToPdf: NSObject, WKNavigationDelegate {
         }
     }
 
+    /// A header or footer picture, decoded no bigger than it can print, so a huge picture in a Word
+    /// file can't use up the phone's memory. Pictures over 150 megapixels are left out.
+    private nonisolated static func furnitureImage(_ bytes: Data) -> UIImage? {
+        guard let source = CGImageSourceCreateWithData(bytes as CFData, nil) else { return nil }
+        let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] ?? [:]
+        let w = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue ?? 0
+        let h = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue ?? 0
+        guard w > 0, h > 0, w * h <= 150_000_000 else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            // A header is at most a page wide: 2400 px is over 300 dpi there.
+            kCGImageSourceThumbnailMaxPixelSize: 2400,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+
     // MARK: - Pages
 
     /// WebKit's print layout on the document's paper, with headers and footers, written to [url].
-    private func write(_ web: WKWebView, doc: WordHtml, images: [String: UIImage], to url: URL) throws -> Int {
+    /// Returns the pages written and the pages WebKit laid out (more than [maxPages] are left out).
+    private func write(_ web: WKWebView, doc: WordHtml, images: [String: UIImage], to url: URL) throws -> (Int, Int) {
         let renderer = WordPageRenderer(page: doc.page, furniture: doc.furniture, images: images)
         let formatter = web.viewPrintFormatter()
         formatter.perPageContentInsets = .zero
         renderer.addPrintFormatter(formatter, startingAtPageAt: 0)
-        let count = min(renderer.numberOfPages, Self.maxPages)
+        let laidOut = renderer.numberOfPages
+        let count = min(laidOut, Self.maxPages)
         guard count > 0 else { throw WordError("The PDF came out empty.") }
-        renderer.total = count
+        // "Page 3 of N" footers count the whole document, even when the end is left out.
+        renderer.total = laidOut
         WordBundle.registerFonts(renderer.fontAliases)
 
         let format = UIGraphicsPDFRendererFormat()
@@ -264,7 +289,7 @@ final class WordToPdf: NSObject, WKNavigationDelegate {
         let head = (try? FileHandle(forReadingFrom: url)).flatMap { h in defer { try? h.close() }; return try? h.read(upToCount: 4) }
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         guard size >= 100, head == Data("%PDF".utf8) else { throw WordError("The PDF came out empty.") }
-        return count
+        return (count, laidOut)
     }
 
     private static func window() -> UIWindow? {

@@ -6,7 +6,8 @@
  * then "done:<tabs>" (or "error:<message>").
  */
 (function () {
-  if (window.__pjLayout) return;
+  // typeof: a bookmark or element called __pjLayout in the document also shows up on window.
+  if (typeof window.__pjLayout === 'string') return;
   window.__pjLayout = 'running';
 
   var PX = 96 / 72;

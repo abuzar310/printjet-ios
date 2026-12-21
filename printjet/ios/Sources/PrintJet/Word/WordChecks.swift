@@ -86,6 +86,16 @@ enum WordChecks {
             if o.html.contains("onmouseover=") || o.html.contains("\"><b") { return "attribute broken out" }
             return missing(o.html, "data-tabs=\"450,rightonmouseoverx,dotb\"")
         }
+        check("absurd shading percentages can't crash the converter") {
+            // pct4000000000000000000 used to overflow Int when blended and stop the app.
+            for (val, want) in [("pct4000000000000000000", "#ffffff"), ("pct-5", "#ffffff"),
+                                ("pct2147483647", "#ff0000"), ("pct50", "#ff7f7f")] {
+                let shd = "<w:shd w:val=\"\(val)\" w:color=\"FF0000\" w:fill=\"FFFFFF\"/>"
+                let html = try convert(docx(p("Shaded", shd, shd), [], "")).html
+                if !html.contains(want) { return "\(val): no \(want)" }
+            }
+            return nil
+        }
         check("a page break splits the paragraph") {
             let body = "<w:p><w:r><w:t>One</w:t></w:r><w:r><w:br w:type=\"page\"/></w:r><w:r><w:t>Two</w:t></w:r></w:p>"
             let html = try convert(docx(body, [], "")).html

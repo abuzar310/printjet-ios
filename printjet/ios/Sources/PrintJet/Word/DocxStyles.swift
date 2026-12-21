@@ -767,8 +767,9 @@ func shadingColor(_ shd: XmlElement) -> String? {
     if pattern == "solid" { return fg ?? "#000000" }
     if let pattern, pattern.hasPrefix("pct"), let fg {
         // A dot pattern of fg over fill: printed as the blend it looks like.
-        guard let pct = Int(pattern.dropFirst(3)) else { return fill }
-        return blend(fg, fill ?? "#ffffff", Double(pct) / 100)
+        // Int32 and clamped to 0-100, so an absurd percentage in the file can't overflow.
+        guard let pct = Int32(pattern.dropFirst(3)) else { return fill }
+        return blend(fg, fill ?? "#ffffff", Double(min(max(pct, 0), 100)) / 100)
     }
     return fill
 }
@@ -782,7 +783,7 @@ private func blend(_ fg: String, _ bg: String, _ k: Double) -> String {
     var out = "#"
     for i in 0..<3 {
         let raw = Double(ch(fg, i)) * k + Double(ch(bg, i)) * (1 - k)
-        let v = min(max(Int(raw), 0), 255)
+        let v = raw.isFinite ? Int(min(max(raw, 0), 255)) : 0
         out.append(digits[v / 16])
         out.append(digits[v % 16])
     }

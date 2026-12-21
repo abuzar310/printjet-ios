@@ -105,10 +105,10 @@ final class WordImport: ObservableObject {
         }
     }
 
-    /// Converts the open document again with page numbers added or taken off, and remembers the choice.
+    /// Converts the open document again with page numbers added or taken off, and remembers the
+    /// choice once that worked.
     func setPageNumbers(_ on: Bool, state: AppState) {
         guard let c = converted, c.pageNumbers != on, converting == nil else { return }
-        UserDefaults.standard.set(on, forKey: Self.pageNumbersKey)
         let fallback = c.page
         start(Converting(title: c.title, again: true), state: state) { folder in
             let source = folder.appendingPathComponent(c.source.lastPathComponent)
@@ -161,6 +161,8 @@ final class WordImport: ObservableObject {
                 let data = try Data(contentsOf: pdf, options: .mappedIfSafe)
                 guard let doc = PrintDocument.pdf(data, title: what.title) else { throw WordError("The PDF came out empty.") }
                 guard let self, self.workFolder == folder else { throw CancellationError() }
+                // Page numbers on or off is remembered only once converting again worked.
+                if what.again { UserDefaults.standard.set(options.pageNumbers, forKey: Self.pageNumbersKey) }
                 self.finished(doc, Converted(document: ObjectIdentifier(doc), version: doc.version, folder: folder, source: file,
                                              kind: kind, pdf: pdf, title: what.title, page: result.page, notes: result.notes,
                                              hasPageNumbers: result.hasPageNumbers, pageNumbers: options.pageNumbers && !result.hasPageNumbers,
