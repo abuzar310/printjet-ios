@@ -136,7 +136,7 @@ final class SheetPagesController: UIViewController, UIPageViewControllerDataSour
             UIAccessibilityCustomAction(name: "Next sheet") { [weak self] _ in self?.go(by: 1) ?? false },
             UIAccessibilityCustomAction(name: "Previous sheet") { [weak self] _ in self?.go(by: -1) ?? false },
         ]
-        if DemoMode.screen == "viewer-zoomed", i == index { page.demoZoom = CGPoint(x: 0.3, y: 0.2) }
+        if DemoMode.screen == "viewer-zoomed", i == index { page.demoZoom = CGPoint(x: 0.84, y: 0.24) }
         return page
     }
 

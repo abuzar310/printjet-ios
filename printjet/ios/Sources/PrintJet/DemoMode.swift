@@ -96,7 +96,7 @@ enum DemoMode {
             state.open(document())
         case "viewer", "viewer-zoomed":
             // The sheets full screen (SheetViewer), on the back of sheet 1 of a two-up job turned
-            // over by hand; viewer-zoomed double-taps in 2.5× near the top left.
+            // over by hand; viewer-zoomed double-taps in 2.5× on a page title.
             o.layout = .nUp(2)
             o.sides = .manual
             state.open(document())

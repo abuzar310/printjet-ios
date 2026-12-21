@@ -75,7 +75,7 @@ jobs:
           n=1
           # Feature branch (full-screen viewer, new-document settings, Paper sheet): only the
           # screens it adds or changes, to spare Mac minutes.
-          for s in document viewer viewer-zoomed defaults-first defaults-word paper settings; do
+          for s in document viewer viewer-zoomed defaults-first defaults-word paper pages layout size settings; do
             shoot "$s" "$(printf %02d $n)-$s"; n=$((n+1))
           done
           xcrun simctl ui "$DEVICE" appearance dark

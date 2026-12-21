@@ -21,7 +21,8 @@ struct OptionSheetView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
-        .presentationDetents([.medium, .large])
+        // Half the screen; Paper and quality a little more, so its last line shows without scrolling.
+        .presentationDetents(which == .paper ? [.fraction(0.66), .large] : [.medium, .large])
     }
 
     private var title: String {
@@ -80,9 +81,11 @@ private struct PagesOptions: View {
         let count = state.document?.pageCount ?? 0
         Section {
             // Selected starts from the pages the last choice printed, as ticking on the print screen does.
-            ChoiceList(choices: PageSet.allCases,
-                       selection: Binding(get: { state.options.pageSet }, set: { state.choosePageSet($0) }),
-                       label: \.label)
+            Picker("Pages", selection: Binding(get: { state.options.pageSet }, set: { state.choosePageSet($0) })) {
+                ForEach(PageSet.allCases) { Text($0.label).tag($0) }
+            }
+            .menuRow()
+            .sensoryFeedback(.selection, trigger: state.options.pageSet)
         }
         if state.options.pageSet == .range {
             Section {
@@ -131,32 +134,37 @@ private struct LayoutOptions: View {
     @EnvironmentObject private var state: AppState
 
     var body: some View {
-        Section("Pages per sheet") {
-            ChoiceList(choices: [Layout.single, .nUp(2), .nUp(4), .nUp(6), .nUp(9)], selection: $state.options.layout, label: \.label)
-        }
         Section {
-            ChoiceList(choices: [Layout.poster(2), .poster(3), .poster(4)], selection: $state.options.layout, label: \.label,
-                       detail: { if case .poster(let k) = $0 { "\(k * k) sheets per page, with cut lines" } else { nil } })
-        } header: {
-            Text("Poster")
+            Picker("Pages per sheet", selection: $state.options.layout) {
+                ForEach([Layout.single, .nUp(2), .nUp(4), .nUp(6), .nUp(9)]) { Text($0.label).tag($0) }
+                Section("Poster") {
+                    ForEach([Layout.poster(2), .poster(3), .poster(4)]) { Text($0.label).tag($0) }
+                }
+                Section {
+                    Text(Layout.booklet.label).tag(Layout.booklet)
+                }
+            }
+            .menuRow()
+            .sensoryFeedback(.selection, trigger: state.options.layout)
         } footer: {
-            Text("Enlarges each page across several sheets you trim and tape together.")
-        }
-        Section {
-            ChoiceList(choices: [Layout.booklet], selection: $state.options.layout, label: \.label,
-                       detail: { _ in "Fold the printed stack in half to read it like a book" })
-        } footer: {
-            Text(state.selected?.duplex == true
-                 ? "Booklets print on both sides."
-                 : "Your printer prints one side at a time, so PrintJet will ask you to turn the stack over halfway.")
+            // What the chosen layout does, under the row.
+            VStack(alignment: .leading, spacing: 6) {
+                switch state.options.layout {
+                case .single, .nUp: EmptyView()
+                case .poster(let k):
+                    Text("Enlarges each page across \(k * k) sheets, with cut lines, to trim and tape together.")
+                case .booklet:
+                    Text("Fold the printed stack in half to read it like a book. " + (state.selected?.duplex == true
+                         ? "Booklets print on both sides."
+                         : "Your printer prints one side at a time, so PrintJet will ask you to turn the stack over halfway."))
+                }
+                Text("Just for this document.")
+            }
         }
         Section {
             Toggle("Print border lines", isOn: $state.options.borderLines)
         } footer: {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("A thin frame around each page on the sheet.")
-                Text("Just for this document.")
-            }
+            Text("A thin frame around each page on the sheet.")
         }
     }
 }
@@ -209,9 +217,13 @@ private struct SizeOptions: View {
     var body: some View {
         if state.document?.isPhotos == true {
             Section {
-                ChoiceList(choices: ImageSize.printSizes.contains(state.options.imageSize) ? ImageSize.printSizes : ImageSize.printSizes + [state.options.imageSize], selection: $state.options.imageSize, label: \.label)
-            } header: {
-                Text("Photo size")
+                Picker("Photo size", selection: $state.options.imageSize) {
+                    ForEach(ImageSize.printSizes.contains(state.options.imageSize) ? ImageSize.printSizes : ImageSize.printSizes + [state.options.imageSize]) {
+                        Text($0.label).tag($0)
+                    }
+                }
+                .menuRow()
+                .sensoryFeedback(.selection, trigger: state.options.imageSize)
             }
             if state.options.imageSize != .fullPage {
                 Section {
@@ -221,15 +233,28 @@ private struct SizeOptions: View {
                 }
             }
         }
-        Section("Scaling") {
-            ChoiceList(choices: Scaling.allCases, selection: $state.options.scaling, label: \.label,
-                       detail: { s in
-                           switch s {
-                           case .fit: "Whole page, keeps its shape"
-                           case .crop: "Fills the space, trims the edges"
-                           case .stretch: "Fills the space, may change its shape"
-                           }
-                       })
+        Section {
+            Picker("Scaling", selection: $state.options.scaling) {
+                ForEach(Scaling.allCases) { Text($0.label).tag($0) }
+            }
+            .menuRow()
+            .sensoryFeedback(.selection, trigger: state.options.scaling)
+            Picker("Margins", selection: $state.options.margins) {
+                ForEach(Margins.allCases) { Text($0.label).tag($0) }
+            }
+            .menuRow()
+            .sensoryFeedback(.selection, trigger: state.options.margins)
+        } footer: {
+            VStack(alignment: .leading, spacing: 6) {
+                switch state.options.scaling {
+                case .fit: Text("Scale to fit: the whole page, keeping its shape.")
+                case .crop: Text("Crop to fill: fills the space and trims the edges.")
+                case .stretch: Text("Stretch to fit: fills the space and may change its shape.")
+                }
+                if state.options.margins == .none {
+                    Text("Most printers can't print right to the edge; with no margins the outer few millimetres may be cut off.")
+                }
+            }
         }
         Section("Orientation") {
             Picker("Orientation", selection: $state.options.orientation) {
@@ -237,13 +262,6 @@ private struct SizeOptions: View {
             }
             .pickerStyle(.segmented)
             .sensoryFeedback(.selection, trigger: state.options.orientation)
-        }
-        Section {
-            ChoiceList(choices: Margins.allCases, selection: $state.options.margins, label: \.label)
-        } header: {
-            Text("Margins")
-        } footer: {
-            Text("Most printers can't print right to the edge; with no margins the outer few millimetres may be cut off.")
         }
         Section("Position") {
             Picker("Position", selection: $state.options.position) {
@@ -266,14 +284,12 @@ private struct PaperOptions: View {
             Picker("Paper size", selection: $state.options.paper) {
                 ForEach(Paper.allCases) { Text($0.label).tag($0) }
             }
-            .pickerStyle(.menu)
-            .remadeForAccent()
+            .menuRow()
             .sensoryFeedback(.selection, trigger: state.options.paper)
             Picker("Paper type", selection: $state.options.paperType) {
                 ForEach(PaperType.allCases) { Text($0.label).tag($0) }
             }
-            .pickerStyle(.menu)
-            .remadeForAccent()
+            .menuRow()
             .sensoryFeedback(.selection, trigger: state.options.paperType)
         } footer: {
             Text("Photo paper and Best quality ask the printer for its photo mode: slower, richer colour.")
@@ -305,4 +321,9 @@ private struct PaperOptions: View {
             }
         }
     }
+}
+
+private extension View {
+    /// A one-line row that drops down its choices (the sheets stay short), in the accent colour.
+    func menuRow() -> some View { pickerStyle(.menu).remadeForAccent() }
 }
