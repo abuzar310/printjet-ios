@@ -85,6 +85,9 @@ final class WordToPdf: NSObject, WKNavigationDelegate {
     private var pkg: DocxPackage?
     private var waiting: CheckedContinuation<Void, Error>?
     private var cancelled = false
+    /// Borders thinner than one CSS pixel (Word's ½ pt lines) are drawn 1 px (¾ pt) wide; the
+    /// checks screen turns this off to compare.
+    var thickensThinLines = true
 
     /**
      Converts [source] (of [kind], from WordFile.sniff) and writes the PDF to [pdf]. Throws
@@ -141,6 +144,10 @@ final class WordToPdf: NSObject, WKNavigationDelegate {
         timer.cancel()
         if cancelled { throw CancellationError() }
 
+        var thickened = 0
+        if thickensThinLines {
+            thickened = (try? await web.evaluateJavaScript(Self.thinLinesJs)) as? Int ?? 0
+        }
         // Tab stops, once the fonts and pictures are in. (The script's last value is true: an
         // undefined result trips up the async evaluateJavaScript on some iOS versions.)
         _ = try? await web.evaluateJavaScript(layoutJs + "\n;true;")
@@ -155,7 +162,7 @@ final class WordToPdf: NSObject, WKNavigationDelegate {
         }
         if cancelled { throw CancellationError() }
         let measured = (try? await web.evaluateJavaScript(Self.diagnosticsJs)) as? String ?? ""
-        let diagnostics = "layout \(state.isEmpty ? "none" : state); \(measured)"
+        let diagnostics = "layout \(state.isEmpty ? "none" : state); \(measured); thickened \(thickened)"
 
         if cancelled { throw CancellationError() }
         let pages = try write(web, doc: doc, images: images, to: pdf)
@@ -318,15 +325,39 @@ final class WordToPdf: NSObject, WKNavigationDelegate {
         }
     }
 
+    /**
+     Word's thinnest lines are ½ pt, two thirds of a CSS pixel. Lines that thin can come out of
+     WebKit's print layout faint or not at all (table borders on the simulator), so before the
+     layout pass every border under 1 px is set to 1 px, which prints ¾ pt wide.
+     */
+    private static let thinLinesJs = """
+    (function () {
+      var n = 0, sides = ['Top', 'Right', 'Bottom', 'Left'];
+      var all = document.body ? document.body.getElementsByTagName('*') : [];
+      for (var i = 0; i < all.length; i++) {
+        var e = all[i], cs = getComputedStyle(e);
+        for (var j = 0; j < 4; j++) {
+          var st = cs['border' + sides[j] + 'Style'];
+          if (st === 'none' || st === 'hidden') continue;
+          var w = parseFloat(cs['border' + sides[j] + 'Width']);
+          if (w > 0 && w < 1) { e.style['border' + sides[j] + 'Width'] = '1px'; n++; }
+        }
+      }
+      return n;
+    })();
+    """
+
     /// Fonts and pictures as the page has them, and the page's width (the checks screen shows it).
     private static let diagnosticsJs = """
     (function () {
+      var td = document.querySelector('td'), cs = td ? getComputedStyle(td) : null;
+      var cell = cs ? ('; first cell border ' + cs.borderTopWidth + ' ' + cs.borderTopStyle + ', dpr ' + window.devicePixelRatio) : '';
       var fonts = [];
       if (document.fonts) document.fonts.forEach(function (f) { fonts.push(f.family.replace(/"/g, '') + ' ' + f.weight + ' ' + f.style + ' ' + f.status); });
       var imgs = Array.from(document.images);
       var ok = imgs.filter(function (i) { return i.complete && i.naturalWidth > 0; }).length;
       return 'width ' + document.documentElement.scrollWidth + ' px, body ' + document.body.getBoundingClientRect().width.toFixed(1) +
-        ' px; pictures ' + ok + '/' + imgs.length + '; fonts ' + (fonts.join(', ') || 'none');
+        ' px; pictures ' + ok + '/' + imgs.length + '; fonts ' + (fonts.join(', ') || 'none') + cell;
     })();
     """
 }

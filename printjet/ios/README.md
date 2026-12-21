@@ -7,6 +7,9 @@ SwiftUI app with the same layout as the Android app: Home, Printers, Activity, S
 - Copies, colour or black & white, paper size, fit/fill for photos, two-sided, and page selection.
 - Sends straight to the chosen printer with AirPrint (`UIPrintInteractionController.print(to:)`), no system dialog.
 - Opens PDFs and pictures shared from Files, Mail and Safari ("Open in PrintJet").
+- Word to PDF: a .docx from WhatsApp, Files or Mail is converted on the phone with its own pages
+  (paper, margins, headers and footers, fonts with Word's widths), then printed, saved or shared
+  (`Sources/PrintJet/Word/`; checks: `Tests/run-word-checks.sh`).
 - Keeps printing after you leave the app, with the job on the Lock Screen and in the Dynamic Island
   (a Live Activity, `Widgets/` plus `Sources/PrintJet/LiveActivity/`). Two-sided by hand: "Print side 2"
   and "Skip" work from the Live Activity, even after iOS has closed PrintJet. Xcode builds only: xtool

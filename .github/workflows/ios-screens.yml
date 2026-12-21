@@ -74,7 +74,7 @@ jobs:
           xcrun simctl ui "$DEVICE" appearance light
           n=1
           # Feature branch (Word to PDF): only the screens it adds or changes, to spare Mac minutes.
-          for s in home document word-converting word-document word-card word-checks; do
+          for s in home document word-converting word-document word-card word-checks word-plain word-numbers; do
             shoot "$s" "$(printf %02d $n)-$s"; n=$((n+1))
           done
           xcrun simctl ui "$DEVICE" appearance dark

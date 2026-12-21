@@ -2,8 +2,15 @@ import Foundation
 
 // The Word converter's checks (WordChecks.swift). With "--dump <folder>", also converts each
 // .docx in the folder to HTML in <folder>/swift-html, for comparing with the Android converter.
+// With "--demo <file>", writes the sample notice instead.
 
 let args = CommandLine.arguments
+// "--demo <file>": writes the sample notice (WordSamples.demo, the simulator's word-* screens).
+if args.count >= 3 && args[1] == "--demo" {
+    try WordSamples.demo().write(to: URL(fileURLWithPath: args[2]))
+    print("wrote \(args[2])")
+    exit(0)
+}
 if args.count >= 3 && args[1] == "--dump" {
     let dir = URL(fileURLWithPath: args[2])
     let out = dir.appendingPathComponent("swift-html")

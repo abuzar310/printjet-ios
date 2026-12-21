@@ -185,6 +185,13 @@ final class WordImport: ObservableObject {
         state.open(doc)
         // The document this one replaced (converting again) has gone with it.
         if let previous, previous.folder != info.folder { Self.remove(previous.folder) }
+        if demoAddsNumbers {
+            demoAddsNumbers = false
+            Task {
+                try? await Task.sleep(for: .seconds(1))
+                self.setPageNumbers(true, state: state)
+            }
+        }
     }
 
     private func failed(_ error: Error, again: Bool, state: AppState) {
@@ -264,17 +271,24 @@ final class WordImport: ObservableObject {
         converting = Converting(title: title, again: false)
     }
 
-    /// Converts the sample notice (WordSamples.demo, made in code) as if it came from WhatsApp.
-    func openDemo(state: AppState) {
+    /**
+     Converts a sample made in code as if it came from WhatsApp: the notice (WordSamples.demo) or,
+     [plain], a letter without page numbers; [addNumbers] then turns Page numbers on.
+     */
+    func openDemo(state: AppState, plain: Bool = false, addNumbers: Bool = false) {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("PrintJetWordDemo", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let url = dir.appendingPathComponent("Term 2 notice.docx")
+        let url = dir.appendingPathComponent(plain ? "Annual meeting.docx" : "Term 2 notice.docx")
         do {
-            try WordSamples.demo().write(to: url)
+            try (plain ? WordSamples.plainLetter() : WordSamples.demo()).write(to: url)
         } catch {
             state.openError = "The sample Word file couldn't be written."
             return
         }
+        UserDefaults.standard.set(false, forKey: Self.pageNumbersKey)
+        demoAddsNumbers = addNumbers
         open(url, state: state)
     }
+
+    private var demoAddsNumbers = false
 }

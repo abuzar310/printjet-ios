@@ -89,6 +89,8 @@ struct PrintView: View {
         }
     }
 
+    private static var scrollsToWordCard: Bool { ["word-card", "word-plain", "word-numbers"].contains(DemoMode.screen ?? "") }
+
     private func content(_ doc: PrintDocument) -> some View {
         let options = state.options
         let faces = doc.previewFaces(options: options, selected: state.selectedPages)
@@ -143,9 +145,9 @@ struct PrintView: View {
             }
             .padding(16)
         }
-        .task(id: DemoMode.screen == "word-card" && word.card(for: doc) != nil) {
-            // Screenshot of the Word card (DemoMode).
-            guard DemoMode.screen == "word-card", word.card(for: doc) != nil else { return }
+        .task(id: Self.scrollsToWordCard && word.card(for: doc) != nil) {
+            // Screenshots of the Word card (DemoMode).
+            guard Self.scrollsToWordCard, word.card(for: doc) != nil else { return }
             try? await Task.sleep(for: .milliseconds(600))
             scroll.scrollTo("word-card", anchor: .top)
         } }

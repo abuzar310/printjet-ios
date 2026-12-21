@@ -153,6 +153,16 @@ enum WordSamples {
      at its right edge ("12 March", on a right tab stop), so the checks can find both in the PDF
      and measure where WebKit put them.
      */
+    /// A one-page Letter-size letter with no header, footer or page numbers (the Page numbers switch).
+    static func plainLetter() -> Data {
+        var body = p("Riverside Tenants' Association", rpr: "<w:b/><w:sz w:val=\"28\"/>")
+        body += p("Notice of the annual meeting")
+        body += p("The annual meeting is on the first Saturday of next month at 10 in the morning, in the community hall. We will look at the accounts, choose the committee for the year and talk about the garden.")
+        body += p("Please bring this letter with you. Tea and biscuits will be served after the meeting.")
+        body += "<w:sectPr><w:pgSz w:w=\"12240\" w:h=\"15840\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/></w:sectPr>"
+        return docx(body)
+    }
+
     static func demo() -> Data {
         let numbering = "<?xml version=\"1.0\"?><w:numbering \(w)>" +
             "<w:abstractNum w:abstractNumId=\"0\"><w:lvl w:ilvl=\"0\"><w:start w:val=\"1\"/><w:numFmt w:val=\"decimal\"/><w:lvlText w:val=\"%1.\"/><w:pPr><w:ind w:left=\"720\" w:hanging=\"360\"/></w:pPr></w:lvl></w:abstractNum>" +

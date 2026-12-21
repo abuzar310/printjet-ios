@@ -34,9 +34,10 @@ struct WordRels {
 /**
  A Word (.docx, .docm, .dotx) file: a zip of XML parts (ECMA-376 Part 2, Open Packaging
  Conventions). Part names are matched without regard to case, as OPC asks. Every part is read with
- a size limit, so a "zip bomb" can't fill the phone's memory.
+ a size limit, so a "zip bomb" can't fill the phone's memory. Reads are safe from several threads
+ (the web view's pictures are read off the main thread), hence Sendable.
  */
-final class DocxPackage {
+final class DocxPackage: @unchecked Sendable {
     /// XML parts above this are refused (a real document.xml is rarely over a few MB).
     static let maxXML = 64 * 1024 * 1024
     /// Pictures above this are left out.

@@ -120,6 +120,10 @@ enum DemoMode {
             // The sample notice (made in code) converted on the simulator, on the print screen;
             // word-card scrolls to its "Converted from Word" card.
             WordImport.shared.openDemo(state: state)
+        case "word-plain", "word-numbers":
+            // A Letter-size letter without page numbers: the card's Page numbers switch, off, and
+            // (word-numbers) turned on, which converts it again with "Page 1 of 1" at the foot.
+            WordImport.shared.openDemo(state: state, plain: true, addNumbers: screen == "word-numbers")
         case "home-side2":
             // PrintJet was closed while a two-sided job waited for the stack to be turned over.
             state.installDemoBacks(title: "Quarterly report", sheets: 3)

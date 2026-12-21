@@ -53,6 +53,10 @@ struct WordChecksScreen: View {
         }
         let failed = checks.filter { !$0.passed }
         var out: [Line] = failed.map { Line(name: $0.name, ok: false, detail: $0.detail) }
+        let files = WordFonts.allFiles + ["layout.js", "OFL-PJClassic.txt", "OFL-PJOfficeSans.txt", "OFL-PJOfficeSerif.txt"]
+        let missing = files.filter { WordBundle.url($0) == nil }
+        out.append(Line(name: "Fonts, their licences and layout.js are in the app", ok: missing.isEmpty,
+                        detail: missing.isEmpty ? "\(files.count) files" : "missing " + missing.joined(separator: ", ")))
 
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("PrintJetWordChecks", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -70,10 +74,81 @@ struct WordChecksScreen: View {
         } catch {
             out.append(Line(name: "Convert the sample notice", ok: false, detail: error.localizedDescription))
         }
+        out += await Self.borderProbe(in: dir)
         out.append(Line(name: "\(checks.count - failed.count) of \(checks.count) converter checks passed", ok: failed.isEmpty, detail: ""))
         lines = out
         let bad = out.filter { !$0.ok }.count
         summary = (bad == 0 ? "All passed" : "\(bad) failed") + "\n" + info
+    }
+
+    /// Thin lines as WebKit prints them: the same blocks with and without thickensThinLines.
+    static func borderProbe(in dir: URL) async -> [Line] {
+        let blocks: [(String, String)] = [
+            ("Probe A collapsed 0.5pt", "<table style=\"border-collapse:collapse;width:300pt\"><tr><td style=\"border:0.5pt solid #000\">a</td><td style=\"border:0.5pt solid #000\">b</td></tr></table>"),
+            ("Probe B collapsed 0.75pt", "<table style=\"border-collapse:collapse;width:300pt\"><tr><td style=\"border:0.75pt solid #000\">a</td><td style=\"border:0.75pt solid #000\">b</td></tr></table>"),
+            ("Probe C collapsed 1.5pt", "<table style=\"border-collapse:collapse;width:300pt\"><tr><td style=\"border:1.5pt solid #000\">a</td><td style=\"border:1.5pt solid #000\">b</td></tr></table>"),
+            ("Probe D separate 0.5pt", "<table style=\"border-collapse:separate;border-spacing:0;width:300pt\"><tr><td style=\"border:0.5pt solid #000\">a</td><td style=\"border:0.5pt solid #000\">b</td></tr></table>"),
+            ("Probe E block 0.5pt", "<div style=\"border-top:0.5pt solid #000;border-bottom:0.5pt solid #000;width:300pt;height:12pt\"></div>"),
+            ("Probe F block 1.5pt", "<div style=\"border-top:1.5pt solid #000;border-bottom:1.5pt solid #000;width:300pt;height:12pt\"></div>"),
+        ]
+        var html = "<!DOCTYPE html><html><head><title>Probe</title></head><body>"
+        for (label, block) in blocks { html += "<p style=\"margin:0 0 6pt 0\">\(label)</p>\(block)<p style=\"margin:0 0 18pt 0\">&nbsp;</p>" }
+        html += "</body></html>"
+        let source = dir.appendingPathComponent("probe.html")
+        var out: [Line] = []
+        do { try html.write(to: source, atomically: true, encoding: .utf8) } catch { return [Line(name: "Border probe", ok: false, detail: "\(error)")] }
+        for thicken in [false, true] {
+            let engine = WordToPdf()
+            engine.thickensThinLines = thicken
+            let pdfURL = dir.appendingPathComponent(thicken ? "probe-1px.pdf" : "probe.pdf")
+            do {
+                _ = try await engine.convert(source, kind: .html, options: WordOptions(), to: pdfURL)
+            } catch {
+                out.append(Line(name: "Border probe", ok: false, detail: error.localizedDescription))
+                continue
+            }
+            guard let pdf = PDFDocument(url: pdfURL), let page = pdf.page(at: 0) else { continue }
+            var counts: [String] = []
+            for (label, _) in blocks {
+                guard let sel = pdf.findString(label, withOptions: []).first else { counts.append("\(label.prefix(7)) ?"); continue }
+                let r = sel.bounds(for: page)
+                let n = horizontalLines(page, x: r.minX + 4, width: 290, top: r.minY - 1, bottom: r.minY - 34)
+                counts.append("\(label.dropFirst(6).prefix(1)) \(n)")
+            }
+            out.append(Line(name: thicken ? "Lines with thin borders thickened" : "Lines as WebKit draws them",
+                            ok: true, detail: counts.joined(separator: ", ") + " (expect 2 each)"))
+        }
+        return out
+    }
+
+    /// Dark rows at least half of [width] long between [top] and [bottom] (PDF points, top > bottom),
+    /// counted as lines, on the page drawn at 4 pixels per point.
+    static func horizontalLines(_ page: PDFPage, x: CGFloat, width: CGFloat, top: CGFloat, bottom: CGFloat) -> Int {
+        let scale: CGFloat = 4
+        let box = page.bounds(for: .mediaBox)
+        let w = Int(box.width * scale), h = Int(box.height * scale)
+        guard let ref = page.pageRef, let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
+                                                         space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue),
+              let data = ctx.data else { return -1 }
+        ctx.setFillColor(gray: 1, alpha: 1)
+        ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        ctx.scaleBy(x: scale, y: scale)
+        ctx.translateBy(x: -box.minX, y: -box.minY)
+        ctx.drawPDFPage(ref)
+        let px = data.bindMemory(to: UInt8.self, capacity: w * h)
+        // Memory row 0 is the top of the page.
+        func row(_ y: CGFloat) -> Int { min(h - 1, max(0, h - 1 - Int(((y - box.minY) * scale).rounded()))) }
+        let x0 = max(0, Int((x - box.minX) * scale)), x1 = min(w, Int((x + width - box.minX) * scale))
+        var lines = 0
+        var inLine = false
+        for r in row(top)...max(row(top), row(bottom)) {
+            var dark = 0
+            for c in x0..<max(x0, x1) where px[r * w + c] < 140 { dark += 1 }
+            let line = dark * 2 >= (x1 - x0)
+            if line && !inLine { lines += 1 }
+            inLine = line
+        }
+        return lines
     }
 
     /// Where WebKit and the renderer put things on the sample's pages (A4, 1-inch margins:
@@ -126,6 +201,10 @@ struct WordChecksScreen: View {
             } else {
                 lines.append(Line(name: "Footer \"\(label)\"", ok: false, detail: "not found"))
             }
+        }
+        if let top = found("Subject", page: 0).first, let bottom = found("English", page: 0).first, let page = pdf.page(at: 0) {
+            let n = horizontalLines(page, x: 80, width: 420, top: top.maxY + 6, bottom: bottom.minY - 8)
+            lines.append(Line(name: "Table borders drawn", ok: n >= 4, detail: "\(n) horizontal lines (expect 5)"))
         }
         if let r = found("Term 2 notice", page: 0).first {
             lines.append(Line(name: "Header's right part at the right margin", ok: near(r.maxX, 523.3, 2.5), detail: "x \(f(r.maxX))"))
