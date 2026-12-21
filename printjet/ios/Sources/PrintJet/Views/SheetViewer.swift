@@ -146,6 +146,12 @@ final class SheetPagesController: UIViewController, UIPageViewControllerDataSour
         pages.dataSource = zoomed ? nil : self
     }
 
+    /// VoiceOver's escape (two-finger Z) closes the viewer; focus is in these UIKit views.
+    override func accessibilityPerformEscape() -> Bool {
+        onClose?()
+        return true
+    }
+
     /// VoiceOver's Next and Previous sheet.
     private func go(by step: Int) -> Bool {
         let next = index + step
@@ -160,6 +166,8 @@ final class SheetPagesController: UIViewController, UIPageViewControllerDataSour
         guard let page = current else { return }
         index = page.index
         onIndex?(index)
+        // Arriving by VoiceOver's Next/Previous from a zoomed sheet: swiping comes back at fit.
+        pages.dataSource = page.isZoomed ? nil : self
         UIAccessibility.post(notification: .pageScrolled, argument: page.label)
     }
 
@@ -411,8 +419,9 @@ final class ZoomSheetController: UIViewController, UIScrollViewDelegate {
     }
 
     func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
-        // Pixels the sheet now covers on screen: past the 2400 px picture, draw a sharper one.
+        // Pixels the sheet now covers on screen: well past the 2400 px picture (and zoomed in
+        // properly, not a small pinch), draw a sharper one.
         let needed = fitted.height * scale * (self.view.window?.screen.scale ?? 3)
-        if needed > CGFloat(Self.sharp) * 1.1 { draw(Self.sharper) }
+        if scale >= 2.4 && needed > CGFloat(Self.sharp) * 1.1 { draw(Self.sharper) }
     }
 }

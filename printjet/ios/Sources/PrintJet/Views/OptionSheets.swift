@@ -282,7 +282,7 @@ private struct PaperOptions: View {
         Section {
             // One row each; tapping drops down the choices, so the sheet stays short.
             Picker("Paper size", selection: $state.options.paper) {
-                ForEach(Paper.allCases) { Text($0.label).tag($0) }
+                ForEach(Paper.allCases) { Text("\($0.label)  \($0.detail)").tag($0) }
             }
             .menuRow()
             .sensoryFeedback(.selection, trigger: state.options.paper)
@@ -317,7 +317,7 @@ private struct PaperOptions: View {
                 } else {
                     Text("Grayscale saves colour ink.")
                 }
-                Text("Paper size, quality and colour are kept for your next print.")
+                Text("Paper size, quality and colour are kept for your next print. Paper type is just for this document.")
             }
         }
     }

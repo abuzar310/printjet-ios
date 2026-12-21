@@ -367,8 +367,9 @@ struct ScanView: View {
         o.margins = .none
         o.scaling = .fit
         o.copies = copies
-        o.color = color ?? state.options.color
-        o.quality = state.options.quality
+        // The person's own colour and quality, never another screen's temporary ones.
+        o.color = color ?? state.newDocumentOptions.color
+        o.quality = state.newDocumentOptions.quality
         return o
     }
 

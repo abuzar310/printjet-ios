@@ -77,6 +77,8 @@ struct PrintView: View {
             old == nil ? JobFeedback.feedback(from: old, to: new) : nil
         }
         .sensoryFeedback(.selection, trigger: state.selectedID)
+        // Another document starts on its first sheet.
+        .onChange(of: state.document.map(ObjectIdentifier.init)) { _, _ in sheetIndex = 0 }
         .onChange(of: addingPhotos) { _, items in
             guard !items.isEmpty else { return }
             Task {
