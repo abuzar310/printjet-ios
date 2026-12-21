@@ -94,6 +94,29 @@ enum DemoMode {
         case "booklet":
             o.layout = .booklet
             state.open(document())
+        case "viewer", "viewer-zoomed":
+            // The sheets full screen (SheetViewer), on the back of sheet 1 of a two-up job turned
+            // over by hand; viewer-zoomed double-taps in 2.5× near the top left.
+            o.layout = .nUp(2)
+            o.sides = .manual
+            state.open(document())
+            state.demoSheet = "viewer"
+        case "defaults-first", "defaults-word":
+            // The owner's last print: photo paper, 9 per sheet, two-sided by hand, Best, grayscale,
+            // 2 copies, odd pages. defaults-word then opens a Word file as from WhatsApp: a new
+            // document, so the one-off choices go back to the defaults and the lasting ones stay.
+            state.open(document())
+            o.paperType = .photo
+            o.layout = .nUp(9)
+            o.sides = .manual
+            o.quality = .best
+            o.color = .grayscale
+            o.copies = 2
+            o.pageSet = .odd
+            if screen == "defaults-word" {
+                state.options = o
+                WordImport.shared.openDemo(state: state)
+            }
         case "ipp-sending":
             // A job going straight to the HP over IPP, as raster.
             state.open(document())

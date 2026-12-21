@@ -21,8 +21,10 @@ final class AppState: ObservableObject {
     @Published var selectedID: String? = nil {
         didSet { defaults.set(selectedID, forKey: "printer") }
     }
+    /// The open document's settings. The ones a new document keeps (PrintOptions.forNewDocument)
+    /// are remembered here; settings a screen opened its document with (temporaryOptions) are not.
     @Published var options = PrintOptions() {
-        didSet { save(options, "options") }
+        didSet { if restoreOptions == nil { save(options, "options") } }
     }
     @Published var document: PrintDocument?
     /// The running job; every change also goes to the Live Activity.
@@ -160,24 +162,47 @@ final class AppState: ObservableObject {
     /// Settings to put back when the document closes (the passport maker uses its own).
     private var restoreOptions: PrintOptions?
 
+    /// The settings a new document opened now would start with: a base for screens that open
+    /// their document with settings of their own.
+    var newDocumentOptions: PrintOptions { (restoreOptions ?? options).forNewDocument() }
+
     /// Opens [doc] with [temporaryOptions]; the user's own settings return when it closes.
     func open(_ doc: PrintDocument?, temporaryOptions: PrintOptions) {
-        guard doc != nil else { return open(doc) }
+        guard let doc else { return open(nil) }
         if restoreOptions == nil { restoreOptions = options }
         options = temporaryOptions
-        open(doc)
+        show(doc)
     }
 
+    /// Opens a new document: one-off settings (copies, pages, pages per sheet, two-sided, photo
+    /// paper…) go back to the defaults, the lasting ones stay (PrintOptions.forNewDocument).
     func open(_ doc: PrintDocument?) {
-        if let doc {
-            selectedPages = Set(0..<doc.pageCount)
-            // Ticked pages, a range or odd/even were chosen for the last document (and are
-            // remembered with the settings): a new one starts with all of its own pages.
-            if options.pageSet != .all { options.pageSet = .all }
-            document = doc
-        } else {
+        guard let doc else {
             openError = "PrintJet can't open that file. It prints PDFs and pictures."
+            return
         }
+        // A document opened with settings of its own (the passport sheet) is replaced: the
+        // user's own settings come back first.
+        if let saved = restoreOptions {
+            restoreOptions = nil
+            options = saved
+        }
+        let fresh = options.forNewDocument()
+        if fresh != options { options = fresh }
+        show(doc)
+    }
+
+    /// The open document made again with the same settings (Word's page numbers turned on or
+    /// off): whatever was changed for it stays.
+    func reopen(_ doc: PrintDocument) {
+        selectedPages = selectedPages.filter { $0 < doc.pageCount }
+        if selectedPages.isEmpty { selectedPages = Set(0..<doc.pageCount) }
+        document = doc
+    }
+
+    private func show(_ doc: PrintDocument) {
+        selectedPages = Set(0..<doc.pageCount)
+        document = doc
     }
 
     func openTestPage() {

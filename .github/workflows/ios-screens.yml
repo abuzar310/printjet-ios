@@ -68,19 +68,20 @@ jobs:
             xcrun simctl launch "$DEVICE" app.printjet.ios -PJScreen "$1"
             # The passport screens load a photo and scroll first; give them longer. The Live
             # Activity screens measure and scale their drawing once laid out.
-            case "$1" in passport-*) sleep 12 ;; web-preview) sleep 25 ;; word-*) sleep 15 ;; live-activity*|docscan*) sleep 8 ;; *) sleep 6 ;; esac
+            case "$1" in passport-*) sleep 12 ;; web-preview) sleep 25 ;; word-*|defaults-word) sleep 15 ;; live-activity*|docscan*|viewer*) sleep 8 ;; *) sleep 6 ;; esac
             xcrun simctl io "$DEVICE" screenshot "shots/$2.png"
           }
           xcrun simctl ui "$DEVICE" appearance light
           n=1
-          # Feature branch (Word to PDF): only the screens it adds or changes, to spare Mac minutes.
-          for s in home document word-converting word-document word-card word-checks word-plain word-numbers; do
+          # Feature branch (full-screen viewer, new-document settings, Paper sheet): only the
+          # screens it adds or changes, to spare Mac minutes.
+          for s in document viewer viewer-zoomed defaults-first defaults-word paper settings; do
             shoot "$s" "$(printf %02d $n)-$s"; n=$((n+1))
           done
           xcrun simctl ui "$DEVICE" appearance dark
-          shoot home "$(printf %02d $n)-home-dark"; n=$((n+1))
-          shoot word-card "$(printf %02d $n)-word-card-dark"; n=$((n+1))
-          shoot word-converting "$(printf %02d $n)-word-converting-dark"
+          for s in document viewer viewer-zoomed paper; do
+            shoot "$s" "$(printf %02d $n)-$s-dark"; n=$((n+1))
+          done
           ls -la shots
 
       - uses: actions/upload-artifact@v4

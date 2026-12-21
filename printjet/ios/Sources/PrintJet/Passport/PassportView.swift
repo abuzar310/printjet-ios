@@ -669,7 +669,7 @@ struct PassportView: View {
     private func printSheet() {
         guard let sheet = editor.printSheet(),
               let doc = PrintDocument.images([sheet.image], title: "Passport photos") else { return }
-        var o = state.options
+        var o = state.newDocumentOptions
         o.imageSize = .s4x6
         o.fillSheet = false
         o.scaling = .fit

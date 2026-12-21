@@ -12,6 +12,10 @@ struct PrintView: View {
     @State private var scanning = false
     /// Every page large, to tick the ones to print.
     @State private var seeingAllPages = false
+    /// The sheet side the preview shows; the full-screen viewer starts there and moves it.
+    @State private var sheetIndex = 0
+    /// The sheets full screen, to zoom in (Views/SheetViewer.swift).
+    @State private var viewingSheets = false
     /// A PDF made from a Word file gets its card (Word/WordViews.swift).
     @ObservedObject private var word = WordImport.shared
     @Environment(\.hidePrintScreen) private var hidePrintScreen
@@ -50,6 +54,7 @@ struct PrintView: View {
         .onAppear {
             if let s = state.demoSheet { sheet = OptionSheet(rawValue: s) }
             if state.demoSheet == "page-grid" { seeingAllPages = true }
+            if state.demoSheet == "viewer" { sheetIndex = 1; viewingSheets = true }
         }
         .sheet(isPresented: $picking) { PrinterPicker().presentationDetents([.medium, .large]) }
         .sheet(item: $sheet) { which in
@@ -108,7 +113,11 @@ struct PrintView: View {
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 4)
 
-                SheetPager(doc: doc, faces: faces, options: options, twoSided: plan.sides != .one, compact: doc.pageCount > 1)
+                SheetPager(doc: doc, faces: faces, options: options, twoSided: plan.sides != .one, compact: doc.pageCount > 1,
+                           index: $sheetIndex) { viewingSheets = true }
+                    .fullScreenCover(isPresented: $viewingSheets) {
+                        SheetViewer(doc: doc, faces: faces, options: options, twoSided: plan.sides != .one, index: $sheetIndex)
+                    }
 
                 // Made from a Word file: save or share the PDF itself, page numbers, what was left out.
                 if let info = word.card(for: doc) {
@@ -265,16 +274,24 @@ private struct SheetPager: View {
     var twoSided: Bool
     /// Shorter, leaving room for the page strip under it.
     var compact = false
-    @State private var index = 0
+    @Binding var index: Int
+    /// A sheet was tapped: show the sheets full screen.
+    var open: () -> Void
 
     var body: some View {
         VStack(spacing: 6) {
             TabView(selection: $index) {
                 ForEach(Array(faces.enumerated()), id: \.offset) { i, face in
-                    FacePreview(doc: doc, face: face, options: options)
-                        .padding(.horizontal, 36)
-                        .padding(.vertical, 16)
-                        .tag(i)
+                    // Tap a sheet to see it full screen and zoom in.
+                    Button(action: open) {
+                        FacePreview(doc: doc, face: face, options: options)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Open full screen")
+                    .accessibilityValue(SheetLabel.text(i, of: faces.count, twoSided: twoSided))
+                    .padding(.horizontal, 36)
+                    .padding(.vertical, 16)
+                    .tag(i)
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
@@ -290,6 +307,21 @@ private struct SheetPager: View {
                     Text(doc.isPhotos ? "No photos selected" : "No pages selected").font(.subheadline).foregroundStyle(.secondary)
                 }
             }
+            .overlay(alignment: .topTrailing) {
+                // Says the preview opens bigger; the sheet itself is the button VoiceOver reads.
+                if !faces.isEmpty {
+                    Button(action: open) {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 30, height: 30)
+                            .background(.regularMaterial, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(8)
+                    .accessibilityHidden(true)
+                }
+            }
 
             if !faces.isEmpty {
                 Text(label).font(.footnote).foregroundStyle(.secondary)
@@ -302,13 +334,7 @@ private struct SheetPager: View {
         }
     }
 
-    private var label: String {
-        let i = min(index, faces.count - 1)
-        if twoSided {
-            return "Sheet \(i / 2 + 1) of \((faces.count + 1) / 2) · \(i % 2 == 0 ? "front" : "back")"
-        }
-        return "Sheet \(i + 1) of \(faces.count)"
-    }
+    private var label: String { SheetLabel.text(index, of: faces.count, twoSided: twoSided) }
 }
 
 private struct FacePreview: View {

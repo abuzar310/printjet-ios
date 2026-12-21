@@ -140,6 +140,18 @@ final class PrintDocument {
         return image
     }
 
+    /**
+     One sheet side for the full-screen viewer, [longSide] pixels on its long side, drawn by the
+     same code as the preview and the job. Not kept in the preview cache (a 2400 px sheet is about
+     16 MB): the viewer holds the one on screen. Drawn off the main thread, two at a time with the
+     previews (DecodeGate), so 48 MP photos never decode together. nil if cancelled first.
+     */
+    @MainActor
+    func sheetImage(face: Face, options: PrintOptions, longSide: Int) async -> UIImage? {
+        let renderer = self.renderer
+        return await DecodeGate.previews.run { renderer.sheet(face: face, options: options, longSide: longSide) }
+    }
+
     /// One source page on its own, [height] points tall, for the page picker. Drawn off the main
     /// thread (two at a time, with the sheet previews, so 48 MP photos never decode together) and
     /// kept while the pages stay the same. nil if the page scrolled away first.
@@ -207,9 +219,25 @@ final class PrintDocument {
 
         func preview(face: Face, options: PrintOptions, width: CGFloat) -> UIImage {
             let paper = options.paper.size
-            let size = CGSize(width: width, height: width * paper.height / paper.width)
             let format = UIGraphicsImageRendererFormat()
             format.scale = 2
+            return picture(face: face, options: options, size: CGSize(width: width, height: width * paper.height / paper.width), format: format)
+        }
+
+        /// The full-screen viewer's sheet: [longSide] pixels tall (sheets are portrait), 8-bit
+        /// colour (a wide-colour bitmap would take twice the memory).
+        func sheet(face: Face, options: PrintOptions, longSide: Int) -> UIImage {
+            let paper = options.paper.size
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            format.preferredRange = .standard
+            let h = CGFloat(longSide)
+            return picture(face: face, options: options, size: CGSize(width: (h * paper.width / paper.height).rounded(), height: h), format: format)
+        }
+
+        /// A sheet side as a picture of [size] points, white paper, grey when printing in grayscale.
+        private func picture(face: Face, options: PrintOptions, size: CGSize, format: UIGraphicsImageRendererFormat) -> UIImage {
+            let paper = options.paper.size
             let photos = PhotoDrawing(target: .screen, pixelsPerPoint: size.width / paper.width * format.scale)
             let image = UIGraphicsImageRenderer(size: size, format: format).image { ctx in
                 UIColor.white.setFill()

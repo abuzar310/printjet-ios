@@ -290,7 +290,7 @@ struct DocScanView: View {
             dismiss()
         case .print:
             // The scan's paper, and black ink only when the pages are grey.
-            var options = state.options
+            var options = state.newDocumentOptions
             options.paper = session.paper
             if session.filter != .original { options.color = .grayscale }
             state.open(doc, temporaryOptions: options)

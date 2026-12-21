@@ -166,7 +166,7 @@ final class WordImport: ObservableObject {
                 self.finished(doc, Converted(document: ObjectIdentifier(doc), version: doc.version, folder: folder, source: file,
                                              kind: kind, pdf: pdf, title: what.title, page: result.page, notes: result.notes,
                                              hasPageNumbers: result.hasPageNumbers, pageNumbers: options.pageNumbers && !result.hasPageNumbers,
-                                             pages: result.pages, diagnostics: result.diagnostics), state: state)
+                                             pages: result.pages, diagnostics: result.diagnostics), again: what.again, state: state)
             } catch {
                 guard let self, self.workFolder == folder else {
                     Self.remove(folder)
@@ -177,14 +177,16 @@ final class WordImport: ObservableObject {
         }
     }
 
-    private func finished(_ doc: PrintDocument, _ info: Converted, state: AppState) {
+    private func finished(_ doc: PrintDocument, _ info: Converted, again: Bool, state: AppState) {
         let previous = converted
         work = nil
         engine = nil
         workFolder = nil
         converted = info
         converting = nil
-        state.open(doc)
+        // Converted again (page numbers): the same document, so its settings stay. A new Word
+        // file starts like any new document.
+        if again, state.document != nil { state.reopen(doc) } else { state.open(doc) }
         // The document this one replaced (converting again) has gone with it.
         if let previous, previous.folder != info.folder { Self.remove(previous.folder) }
         if demoAddsNumbers {

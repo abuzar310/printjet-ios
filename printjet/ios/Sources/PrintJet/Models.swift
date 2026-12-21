@@ -346,6 +346,32 @@ struct PrintOptions: Codable, Equatable {
     var color = ColorMode.color
 
     var isTwoSided: Bool { sides != .one || layout == .booklet }
+
+    /**
+     The settings a newly opened document starts with (every way a document opens, and each new
+     share in the share extension). Kept from the last time they were set: paper size, quality and
+     colour (Settings' Default paper is the same value), everything on Size and layout except
+     filling the sheet with copies, the binding and turning-over choices for two-sided by hand,
+     and collate. Back to the defaults: copies, which pages, reverse order, pages per sheet,
+     posters and booklets, border lines, two-sided, photo paper and filling the sheet. The owner
+     printed on photo paper, 9 to a sheet, two-sided by hand, and the next Word file from WhatsApp
+     came up the same way. Checked field by field in Tests/SettingsChecks.
+     */
+    func forNewDocument() -> PrintOptions {
+        let fresh = PrintOptions()
+        var o = self
+        // One-off choices, for the document they were made for.
+        o.copies = fresh.copies
+        o.pageSet = fresh.pageSet
+        o.range = fresh.range
+        o.reverse = fresh.reverse
+        o.layout = fresh.layout
+        o.borderLines = fresh.borderLines
+        o.sides = fresh.sides
+        o.paperType = fresh.paperType
+        o.fillSheet = fresh.fillSheet
+        return o
+    }
 }
 
 struct HistoryEntry: Identifiable, Codable {

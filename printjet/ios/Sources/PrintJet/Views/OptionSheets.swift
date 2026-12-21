@@ -153,7 +153,10 @@ private struct LayoutOptions: View {
         Section {
             Toggle("Print border lines", isOn: $state.options.borderLines)
         } footer: {
-            Text("A thin frame around each page on the sheet.")
+            VStack(alignment: .leading, spacing: 6) {
+                Text("A thin frame around each page on the sheet.")
+                Text("Just for this document.")
+            }
         }
     }
 }
@@ -176,9 +179,9 @@ private struct SidesOptions: View {
                        },
                        disabled: { $0 == .printer && !duplex })
         } footer: {
-            if state.options.layout == .booklet {
-                Text("Booklets always print on both sides.")
-            }
+            // The binding and turning-over choices below are kept; one or two sides is not.
+            Text(state.options.layout == .booklet ? "Booklets always print on both sides. Just for this document."
+                                                   : "Just for this document.")
         }
         if state.options.sides != .one && state.options.layout != .booklet {
             Section("Binding") {
@@ -258,17 +261,20 @@ private struct PaperOptions: View {
     @EnvironmentObject private var state: AppState
 
     var body: some View {
-        Section("Paper size") {
-            ChoiceList(choices: Paper.allCases, selection: $state.options.paper, label: \.label, detail: { $0.detail })
-        }
         Section {
+            // One row each; tapping drops down the choices, so the sheet stays short.
+            Picker("Paper size", selection: $state.options.paper) {
+                ForEach(Paper.allCases) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.menu)
+            .remadeForAccent()
+            .sensoryFeedback(.selection, trigger: state.options.paper)
             Picker("Paper type", selection: $state.options.paperType) {
                 ForEach(PaperType.allCases) { Text($0.label).tag($0) }
             }
-            .pickerStyle(.segmented)
+            .pickerStyle(.menu)
+            .remadeForAccent()
             .sensoryFeedback(.selection, trigger: state.options.paperType)
-        } header: {
-            Text("Paper type")
         } footer: {
             Text("Photo paper and Best quality ask the printer for its photo mode: slower, richer colour.")
         }
@@ -289,10 +295,13 @@ private struct PaperOptions: View {
         } header: {
             Text("Colour")
         } footer: {
-            if state.selected?.color == false {
-                Text("This printer prints in black and white.")
-            } else {
-                Text("Grayscale saves colour ink.")
+            VStack(alignment: .leading, spacing: 6) {
+                if state.selected?.color == false {
+                    Text("This printer prints in black and white.")
+                } else {
+                    Text("Grayscale saves colour ink.")
+                }
+                Text("Paper size, quality and colour are kept for your next print.")
             }
         }
     }

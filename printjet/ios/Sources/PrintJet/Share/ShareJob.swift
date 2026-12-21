@@ -10,7 +10,9 @@ import UniformTypeIdentifiers
  has to open the app.
 
  The extension has its own UserDefaults, apart from the app's: it remembers its printer (a
- UIPrinter URL), paper and colour there. Compiled into the app too, for screenshot mode.
+ UIPrinter URL), paper and colour there. Each share is a new document: it starts from those, with
+ everything else at the defaults (PrintOptions.forNewDocument). Compiled into the app too, for
+ screenshot mode.
  */
 @MainActor
 final class ShareJob: NSObject, ObservableObject {
@@ -97,7 +99,8 @@ final class ShareJob: NSObject, ObservableObject {
                 saved = SavedPrinter(url: url, name: d.string(forKey: Keys.printerName) ?? url.host ?? "Printer")
             }
         }
-        _options = Published(initialValue: o)
+        // Copies and the rest of a past share's one-off choices are never carried over.
+        _options = Published(initialValue: o.forNewDocument())
         _printer = Published(initialValue: saved)
         super.init()
     }
