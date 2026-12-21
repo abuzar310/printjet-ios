@@ -82,10 +82,18 @@ final class WebText: ObservableObject {
                 show(.web(value("url") ?? ""), state: state)
             }
         default:
-            if url.isFileURL, Self.isPlainText(url) {
+            if url.isFileURL, WordImport.isWord(url) {
+                // .docx and the like: converted to PDF on the phone (Word/).
+                WordImport.shared.open(url, state: state)
+            } else if url.isFileURL, Self.isPlainText(url) {
                 openTextFile(url, state: state)
+            } else if let doc = PrintDocument.file(at: url) {
+                state.open(doc)
+            } else if url.isFileURL, WordImport.looksLikeWord(url) {
+                // A Word file without its name's extension.
+                WordImport.shared.open(url, state: state)
             } else {
-                state.open(PrintDocument.file(at: url))
+                state.open(nil)
             }
         }
     }

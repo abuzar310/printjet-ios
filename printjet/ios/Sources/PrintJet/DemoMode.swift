@@ -113,6 +113,13 @@ enum DemoMode {
             ScanModel.shared.installDemo(pages: [], certificateChanged: true)
         case "web", "web-preview", "text", "text-preview":
             WebText.demo(screen, state: state)
+        case "word-converting":
+            // Word to PDF at work (the converting screen over Home).
+            WordImport.shared.installDemoConverting(title: "Term 2 notice")
+        case "word-document", "word-card":
+            // The sample notice (made in code) converted on the simulator, on the print screen;
+            // word-card scrolls to its "Converted from Word" card.
+            WordImport.shared.openDemo(state: state)
         case "home-side2":
             // PrintJet was closed while a two-sided job waited for the stack to be turned over.
             state.installDemoBacks(title: "Quarterly report", sheets: 3)

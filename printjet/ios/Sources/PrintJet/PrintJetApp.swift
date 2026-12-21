@@ -16,6 +16,8 @@ struct PrintJetApp: App {
                 ShareSheetDemo()
             } else if DemoMode.screen == "intent-check-printer" {
                 IntentSnippetGallery()
+            } else if DemoMode.screen == "word-checks" {
+                WordChecksScreen().appTheme()
             } else {
                 RootView()
                     .environmentObject(state)
@@ -63,6 +65,8 @@ struct RootView: View {
         .minimizingTabBar()
         .routesToHome(tab: $tab)
         .webTextComposer()
+        // A Word file being converted covers the tabs (Word/WordViews.swift).
+        .wordConversion()
         .tabAccessory(isEnabled: printHidden && state.document != nil) {
             JobAccessory(job: state.job, title: state.document?.title ?? "", printer: state.selected?.name,
                          isShowing: printHidden, onOpen: { printHidden = false }, onClose: { state.closeDocument() })

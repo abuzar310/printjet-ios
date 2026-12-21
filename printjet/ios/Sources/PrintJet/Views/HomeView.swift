@@ -7,6 +7,8 @@ struct HomeView: View {
     @Binding var tab: Tab
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var importing = false
+    /// The document picker shows Word files only (Word to PDF).
+    @State private var importingWord = false
     @State private var showHelp = false
     @State private var loadingPhotos = false
     /// The photo library, opened by the "Print photos" intent.
@@ -30,7 +32,7 @@ struct HomeView: View {
                             ActionTile(symbol: "photo.on.rectangle", title: "Photos", subtitle: "From your library")
                         }
                         Button { importing = true } label: {
-                            ActionTile(symbol: "doc", title: "Documents", subtitle: "PDF and text files")
+                            ActionTile(symbol: "doc", title: "Documents", subtitle: "PDF, Word and text files")
                         }
                         Button { WebText.shared.show(.web(""), state: state) } label: {
                             ActionTile(symbol: "globe", title: "Web page", subtitle: "From a link")
@@ -46,6 +48,11 @@ struct HomeView: View {
                         }
                     }
                     .buttonStyle(.plain)
+
+                    WordHomeRow {
+                        importingWord = true
+                        importing = true
+                    }
 
                     SectionTitle(text: "Scan")
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: tileWidth), spacing: 12)], spacing: 12) {
@@ -117,9 +124,12 @@ struct HomeView: View {
                 state.open(PrintDocument.photos(photos))
             }
         }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf, .image, .plainText]) { result in
+        .fileImporter(isPresented: $importing,
+                      allowedContentTypes: importingWord ? WordImport.types : [.pdf, .image, .plainText] + WordImport.types) { result in
+            importingWord = false
             if case .success(let url) = result { WebText.shared.handle(url, state: state) }
         }
+        .onChange(of: importing) { _, now in if !now { importingWord = false } }
         .sheet(isPresented: $showHelp) { OtherAppsHelp() }
         .photosPicker(isPresented: $pickingPhotos, selection: $photoItems, maxSelectionCount: 20, matching: .images)
         .intentRoutes(photos: $pickingPhotos, passport: $passport, scan: $scanning, documents: $importing,
@@ -269,6 +279,13 @@ private struct OtherAppsHelp: View {
                                 .font(.subheadline).foregroundStyle(.secondary)
                         }
                     } icon: { Image(systemName: "square.and.arrow.up") }
+                    Label {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("WhatsApp and Word files").font(.headline)
+                            Text("Share a .docx, then choose PrintJet in the row of apps. PrintJet turns it into a PDF on your phone, with the file's own pages.")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    } icon: { Image(systemName: "doc.text") }
                     Label {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Photos").font(.headline)

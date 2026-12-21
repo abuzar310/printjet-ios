@@ -15,6 +15,8 @@ let package = Package(
     targets: [
         .target(
             name: "PrintJet",
+            // Word to PDF's layout script and fonts (Sources/PrintJet/Word/Resources).
+            resources: [.process("Word/Resources")],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
     ]

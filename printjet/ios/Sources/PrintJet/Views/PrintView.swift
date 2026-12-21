@@ -12,6 +12,8 @@ struct PrintView: View {
     @State private var scanning = false
     /// Every page large, to tick the ones to print.
     @State private var seeingAllPages = false
+    /// A PDF made from a Word file gets its card (Word/WordViews.swift).
+    @ObservedObject private var word = WordImport.shared
     @Environment(\.hidePrintScreen) private var hidePrintScreen
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -91,7 +93,7 @@ struct PrintView: View {
         let options = state.options
         let faces = doc.previewFaces(options: options, selected: state.selectedPages)
         let plan = doc.plan(options: options, selected: state.selectedPages, printerDuplex: state.selected?.duplex == true)
-        return ScrollView {
+        return ScrollViewReader { scroll in ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 Button { picking = true } label: { printerCard }
                     .buttonStyle(.plain)
@@ -105,6 +107,11 @@ struct PrintView: View {
                 .padding(.horizontal, 4)
 
                 SheetPager(doc: doc, faces: faces, options: options, twoSided: plan.sides != .one, compact: doc.pageCount > 1)
+
+                // Made from a Word file: save or share the PDF itself, page numbers, what was left out.
+                if let info = word.card(for: doc) {
+                    WordCard(info: info).id("word-card")
+                }
 
                 // Every page with a tick, to choose what prints without opening Pages.
                 if doc.pageCount > 1 {
@@ -136,6 +143,12 @@ struct PrintView: View {
             }
             .padding(16)
         }
+        .task(id: DemoMode.screen == "word-card" && word.card(for: doc) != nil) {
+            // Screenshot of the Word card (DemoMode).
+            guard DemoMode.screen == "word-card", word.card(for: doc) != nil else { return }
+            try? await Task.sleep(for: .milliseconds(600))
+            scroll.scrollTo("word-card", anchor: .top)
+        } }
         .background(Color.page)
         // Footer: what will print, and the one primary action, in thumb reach. On iOS 26 the
         // settings scroll under it with the edge effect and Print is a glass button.
