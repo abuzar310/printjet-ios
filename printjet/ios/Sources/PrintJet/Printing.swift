@@ -52,13 +52,13 @@ enum Printing {
             if let error {
                 completion(false, "The printer didn't take the job: \(error.localizedDescription)")
             } else if completed {
-                completion(true, "Sent to \(printer.name). It should come out in a moment.")
+                completion(true, "Sent to \(printer.displayName). It should come out in a moment.")
             } else {
                 completion(false, "The job was cancelled.")
             }
         }
         if !started {
-            completion(false, "Couldn't reach \(printer.name). Check that it's on and on the same Wi-Fi.")
+            completion(false, "Couldn't reach \(printer.displayName). Check that it's on and on the same Wi-Fi.")
         }
     }
 }

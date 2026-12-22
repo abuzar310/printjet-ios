@@ -65,7 +65,8 @@ struct PrintersView: View {
             }
         }
         .sheet(item: $details) { p in
-            PrinterDetails(printer: p).presentationDetents(DemoMode.screen == "printer-ink" ? [.large] : [.medium, .large])
+            // The printer as it is now: its name can change while the details are open.
+            PrinterDetails(printer: state.printers.first { $0.id == p.id } ?? p).presentationDetents(DemoMode.screen == "printer-ink" ? [.large] : [.medium, .large])
         }
         .sheet(isPresented: $adding) { AddPrinterView().presentationDetents([.medium]) }
         .sensoryFeedback(.selection, trigger: state.selectedID)
@@ -82,7 +83,7 @@ struct PrinterRow: View {
         HStack(spacing: 14) {
             IconBadge(symbol: "printer", size: 40)
             VStack(alignment: .leading, spacing: 2) {
-                Text(printer.name).lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
+                Text(printer.displayName).lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
                 Text(printer.subtitle.nilIfEmpty ?? printer.capabilities.nilIfEmpty ?? "On this network")
                     .font(.footnote).foregroundStyle(.secondary).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
             }
@@ -99,6 +100,8 @@ struct PrinterRow: View {
 private struct PrinterDetails: View {
     @EnvironmentObject private var state: AppState
     @Environment(\.dismiss) private var dismiss
+    @State private var naming = false
+    @State private var newName = ""
     var printer: Printer
 
     private func yesNo(_ v: Bool?) -> String { v.map { $0 ? "Yes" : "No" } ?? "Not reported" }
@@ -152,9 +155,24 @@ private struct PrinterDetails: View {
                     proxy.scrollTo(Self.lastDetailRow, anchor: .top)
                 }
             }
-            .navigationTitle(printer.name)
+            .navigationTitle(printer.displayName)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Edit name") {
+                        newName = printer.nickname ?? ""
+                        naming = true
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+            .alert("Name this printer", isPresented: $naming) {
+                TextField(printer.name, text: $newName).textInputAutocapitalization(.words)
+                Button("Cancel", role: .cancel) {}
+                Button("Save") { state.rename(printer, to: newName) }
+            } message: {
+                Text("Give each printer its own name, such as Home or Office. Leave it empty to use the printer's own name. The printer itself isn't changed.")
+            }
             .onAppear { state.checkReachable(printer) }
         }
     }

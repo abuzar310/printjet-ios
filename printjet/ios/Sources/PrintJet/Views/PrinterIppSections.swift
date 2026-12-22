@@ -5,7 +5,7 @@ struct PrinterIppSections: View {
     @ObservedObject private var ipp = IppCenter.shared
     var printer: Printer
 
-    /// The ink-tank note for these levels, when the printer is one whose tanks always read full.
+    /// The ink-tank note for these levels, when the printer is one that can't measure its tanks.
     static func inkTankNote(_ printer: Printer, _ info: IppPrinterInfo) -> String? {
         InkSupply.inkTankNote(printer: [printer.name, printer.model, info.model, info.name],
                               supplies: info.markers.map { ($0.supplyLevel, $0.type) })
@@ -13,7 +13,11 @@ struct PrinterIppSections: View {
 
     var body: some View {
         let report = PrinterInkDemo.report(for: printer) ?? ipp.reports[printer.id]
-        if let info = report?.info {
+        if let info = report?.info.map({ answer in
+            var info = answer
+            info.dropFalseFull(names: [printer.name, printer.model])
+            return info
+        }) {
             Section {
                 if let s = info.stateLabel { LabeledContent("Printer says", value: s) }
                 ForEach(info.reasonLabels, id: \.self) { reason in
@@ -28,7 +32,7 @@ struct PrinterIppSections: View {
                 } else {
                     // By position: a printer can list two supplies alike (two "Black" at 100%).
                     ForEach(Array(info.markers.enumerated()), id: \.offset) { InkRow(marker: $0.element) }
-                    // Ink-tank printers report full tanks whatever is in them: say so, under the levels.
+                    // Ink-tank printers report full tanks whatever is in them: no level, and why.
                     if let note = Self.inkTankNote(printer, info) {
                         Label {
                             Text(note).font(.footnote).foregroundStyle(.secondary)

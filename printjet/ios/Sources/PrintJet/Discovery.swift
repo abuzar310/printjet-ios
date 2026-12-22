@@ -200,7 +200,8 @@ final class PrinterDiscovery {
             color: flag("Color"),
             duplex: flag("Duplex"),
             formats: (txt["pdl"] ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() },
-            isManual: false
+            isManual: false,
+            uuid: txt["UUID"].flatMap(IppPrinterInfo.uuid)
         )
     }
 

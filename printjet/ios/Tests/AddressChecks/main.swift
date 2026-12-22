@@ -66,5 +66,40 @@ expectEqual(PrinterAddresses.outcome(AddressCheck(url: secureName, ok: false, da
             "No answer: AirPrint gave up after 0.4 s")
 expect(PrinterAddresses.timeout <= 5, "a few seconds per address")
 
+// MARK: - Names given to printers
+
+func hp(_ service: String, uuid: String?) -> Printer {
+    Printer(id: service, name: "HP Smart Tank 580-590 series", url: ip, location: nil, model: nil, color: nil,
+            duplex: nil, formats: [], isManual: false, uuid: uuid)
+}
+let home = hp("HP Smart Tank 580-590 series [57D5B5]", uuid: "aaaa"), office = hp("HP Smart Tank 580-590 series [A1B2C3]", uuid: "bbbb")
+var given = PrinterNames.setting("Home", for: home, in: [:])
+expectEqual(PrinterNames.apply(given, to: [home, office]).map(\.displayName), ["Home", "HP Smart Tank 580-590 series"])
+given = PrinterNames.setting(" Office \n 2 ", for: office, in: given)
+let named = PrinterNames.apply(given, to: [home, office])
+expectEqual(named.map(\.displayName), ["Home", "Office 2"])
+// The model stays known, for the ink-tank check, and is shown under the nickname.
+expectEqual(named[0].name, "HP Smart Tank 580-590 series")
+expectEqual(named[0].subtitle, "HP Smart Tank 580-590 series")
+expectEqual(home.subtitle, "")
+// The same service name on both networks: the UUID still tells them apart.
+expectEqual(PrinterNames.name(of: hp(home.id, uuid: "cccc"), in: given), nil)
+// Named before its UUID was known.
+let early = PrinterNames.setting("Home", for: hp("A", uuid: nil), in: [:])
+expectEqual(PrinterNames.name(of: hp("A", uuid: "aaaa"), in: early), "Home")
+// Blank, or the printer's own name: back to that.
+expectEqual(PrinterNames.setting("  ", for: hp("A", uuid: "aaaa"), in: early), [:])
+expectEqual(PrinterNames.setting(home.name, for: home, in: PrinterNames.setting("Home", for: home, in: [:])), [:])
+expectEqual(PrinterNames.clean(String(repeating: "x", count: 90)).count, PrinterNames.maxLength)
+// One added by IP is named after its address: not said twice.
+var typed = Printer(id: "manual:192.168.1.6:631", name: "192.168.1.6", url: ip, location: "Added by IP", model: nil,
+                    color: nil, duplex: nil, formats: [], isManual: true)
+expectEqual(typed.subtitle, "192.168.1.6 · Added by IP")
+typed.nickname = "Home"
+expectEqual(typed.subtitle, "192.168.1.6 · Added by IP")
+// Printers saved by an older version (side 2 waiting, Siri's list) still load.
+let oldJSON = #"{"id":"A","name":"HP","url":"ipp://192.168.1.6:631/ipp/print","formats":[],"isManual":false}"#
+expectEqual((try? JSONDecoder().decode(Printer.self, from: Data(oldJSON.utf8)))?.displayName, "HP")
+
 print("address checks: \(checks - failures)/\(checks) passed")
 exit(failures == 0 ? 0 : 1)

@@ -30,6 +30,14 @@ struct Printer: Identifiable, Hashable, Codable {
     /// Other ways to reach the same printer, tried when [url] doesn't answer: its other Bonjour
     /// service (ipp next to ipps) and its IP address, ipp://192.168.1.20:631/ipp/print.
     var alternates: [URL]? = nil
+    /// The printer's own UUID, when it advertises one: which physical printer this is.
+    var uuid: String? = nil
+    /// The name its owner gave it (PrinterNames), if any.
+    var nickname: String? = nil
+
+    /// The name to show: the owner's, or the printer's own. [name] stays the printer's own,
+    /// which tells its model.
+    var displayName: String { nickname ?? name }
 
     /// Every address, the Bonjour one first, without repeats.
     var allURLs: [URL] {
@@ -48,7 +56,11 @@ struct Printer: Identifiable, Hashable, Codable {
     }
 
     var subtitle: String {
-        [isManual ? url.host : nil, location].compactMap { $0 }.joined(separator: " · ")
+        // The model first when a nickname stands in its place. A printer added by IP is named
+        // after its address, so that isn't said twice.
+        var parts = [nickname == nil ? nil : name, isManual ? url.host : nil, location].compactMap { $0 }
+        if parts.count > 1, parts[0] == parts[1] { parts.removeFirst() }
+        return parts.joined(separator: " · ")
     }
 }
 

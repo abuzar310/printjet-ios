@@ -170,8 +170,8 @@ struct SideTwoCard: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(sending ? "Printing side 2 of \(pending.title)" : "Side 2 of \(pending.title) is waiting")
                         .font(.headline)
-                    Text(sending ? "Sending to \(pending.printer.name)."
-                         : "Turn the stack over, put it back in the tray, then print side 2 on \(pending.printer.name).")
+                    Text(sending ? "Sending to \(pending.printer.displayName)."
+                         : "Turn the stack over, put it back in the tray, then print side 2 on \(pending.printer.displayName).")
                         .font(.footnote).foregroundStyle(.secondary)
                     if case .done(false, let message)? = state.job {
                         Text(message).font(.footnote).foregroundStyle(.red)
@@ -229,7 +229,7 @@ struct PrinterCard: View {
             HStack(spacing: 14) {
                 IconBadge(symbol: "printer", size: 48)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(state.selected?.name ?? (state.scanning ? "Looking for printers" : "No printer selected"))
+                    Text(state.selected?.displayName ?? (state.scanning ? "Looking for printers" : "No printer selected"))
                         .font(.headline).lineLimit(stacked ? 3 : 2)
                     Text(state.selected?.subtitle.nilIfEmpty
                          ?? (state.selected == nil ? "Same Wi-Fi as this iPhone" : "On this network"))

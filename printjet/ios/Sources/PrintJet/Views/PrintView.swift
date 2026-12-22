@@ -219,7 +219,7 @@ struct PrintView: View {
                 IconBadge(symbol: "printer", size: 40)
                 VStack(alignment: .leading, spacing: 2) {
                     // Two lines, so a long name keeps its model number (HP Smart Tank 580-590 series).
-                    Text(state.selected?.name ?? "Choose a printer").lineLimit(stacked ? 3 : 2)
+                    Text(state.selected?.displayName ?? "Choose a printer").lineLimit(stacked ? 3 : 2)
                     Text(state.selected?.capabilities.nilIfEmpty ?? (state.selected == nil ? "None selected" : "On this network"))
                         .font(.footnote).foregroundStyle(.secondary).lineLimit(stacked ? 3 : 1)
                     if stacked, state.selected != nil { StatusPill(readiness: state.readiness).padding(.top, 4) }

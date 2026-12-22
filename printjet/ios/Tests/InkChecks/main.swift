@@ -104,7 +104,7 @@ expectEqual(InkSupply.spokenName("Tri-color Cartridge", kind: .ink), "Tri-colour
 
 // The same values as the printer sends them, through IppPrinterInfo.
 var attributes: [String: [IppValue]] = [
-    "printer-make-and-model": [.string("HP Smart Tank 580-590 series")],
+    "printer-make-and-model": [.string("HP OfficeJet Pro 9010 series")],
     "marker-names": ["black ink", "cyan ink", "magenta ink", "yellow ink", "waste ink"].map { IppValue.string($0) },
     "marker-levels": [100, -1, -2, -3, 40].map { IppValue.integer($0) },
     "marker-colors": ["#000000", "#00FFFF", "#FF00FF", "#FFFF00", "none"].map { IppValue.string($0) },
@@ -140,18 +140,34 @@ func supplies(_ raw: [Int], type: String = "ink") -> [(level: InkSupply.Level, t
     raw.map { (InkSupply.Level(raw: $0), type) }
 }
 let tank = ["HP Smart Tank 580-590 series"]
-let full = InkSupply.inkTankNote(printer: tank, supplies: supplies([100, 100, 100, 100]))
-expect(full?.contains("may always read full") == true, "all full on a Smart Tank gets the note")
 let unknown = InkSupply.inkTankNote(printer: tank, supplies: supplies([-2, -2, -3, -1]))
-expect(unknown != nil && unknown?.contains("read full") == false, "all unknown gets the short note")
-expect(InkSupply.inkTankNote(printer: tank, supplies: supplies([100, -3, 100, 100])) != nil, "full and some left")
+expect(unknown?.contains("ink windows") == true, "a tank printer without levels gets the note")
+expect(InkSupply.isFalseFull(printer: tank, supplies: supplies([100, 100, 100, 100])), "all full on a Smart Tank isn't a level")
+expect(InkSupply.isFalseFull(printer: tank, supplies: supplies([100, -3, 100, 100])), "full and some left")
+expect(!InkSupply.isFalseFull(printer: tank, supplies: supplies([100, 72, 100, 100])), "levels that move are kept")
+expect(!InkSupply.isFalseFull(printer: ["HP OfficeJet Pro 9010 series"], supplies: supplies([100, 100])), "new cartridges are full")
+expect(!InkSupply.isFalseFull(printer: tank, supplies: supplies([100, 100], type: "toner-cartridge")), "toner")
+expect(InkSupply.isFalseFull(printer: [nil, "EPSON ET-2850 Series"], supplies: supplies([100, 100]) + [(.percent(40), "waste-ink")]), "waste box ignored")
+// The owner's HP Smart Tank 580: 100% for every ink, whatever is in the tanks.
+let tankAnswer: [String: [IppValue]] = [
+    "printer-make-and-model": [.string("HP Smart Tank 580-590 series")],
+    "marker-names": ["cyan ink", "magenta ink", "yellow ink", "black ink"].map { .string($0) },
+    "marker-types": ["ink", "ink", "ink", "ink"].map { .string($0) },
+    "marker-levels": [100, 100, 100, 100].map { .integer($0) },
+]
+let tankInfo = IppPrinterInfo(IppResponse(version: 0x0200, status: 0, requestID: 1, attributes: tankAnswer))
+expectEqual(tankInfo.markers.map(\.level), [nil, nil, nil, nil])
+var unnamed = tankAnswer
+unnamed["printer-make-and-model"] = nil
+var bonjourOnly = IppPrinterInfo(IppResponse(version: 0x0200, status: 0, requestID: 1, attributes: unnamed))
+expectEqual(bonjourOnly.markers[0].level, 100)
+bonjourOnly.dropFalseFull(names: ["HP Smart Tank 580-590 series [57D5B5]", nil])
+expectEqual(bonjourOnly.markers[0].level, nil)
+let tankWidget = InkSupply.widgetSupplies(printer: tank, names: ["cyan ink", "black ink"], levels: [100, 100], colors: [], types: ["ink", "ink"], lows: [])
+expectEqual(tankWidget.map(\.level), [-2, -2])
 expect(InkSupply.inkTankNote(printer: tank, supplies: supplies([100, 72, 100, 100])) == nil, "a measured level: no note")
 expect(InkSupply.inkTankNote(printer: tank, supplies: []) == nil, "no inks: no note")
-expect(InkSupply.inkTankNote(printer: ["HP OfficeJet Pro 9010 series"], supplies: supplies([100, 100])) == nil, "cartridges: no note")
-expect(InkSupply.inkTankNote(printer: tank, supplies: supplies([100, 100], type: "toner-cartridge")) == nil, "toner: no note")
 // A waste-ink box's level doesn't count.
-expect(InkSupply.inkTankNote(printer: tank, supplies: supplies([100, 100]) + [(.percent(40), "waste-ink")]) != nil, "waste box ignored")
-expect(InkSupply.inkTankNote(printer: [nil, "EPSON ET-2850 Series"], supplies: supplies([100, 100, 100, 100])) != nil, "model from IPP")
 // A CUPS queue name, with underscores for spaces.
 expect(InkSupply.isInkTankPrinter(["HP_Smart_Tank_580-590"]), "HP_Smart_Tank")
 expect(InkSupply.isInkTankPrinter(["Canon_G3010_series"]), "Canon_G3010")
@@ -209,7 +225,7 @@ expectEqual(InkSupply.colors("none", name: "Tri-color"), [])
 
 // MARK: - The widget's inks (Widgets/PrinterProbe.swift)
 
-let widgetInks = InkSupply.widgetSupplies(
+let widgetInks = InkSupply.widgetSupplies(printer: ["HP DeskJet 2700 series"],
     names: ["black ink", "Tri-color ink", "waste ink box", "cyan ink", "magenta ink"],
     levels: [140, -3, 40, 5],
     colors: ["#000000", "#00FFFF#FF00FF#FFFF00", "none"],
@@ -220,7 +236,7 @@ expectEqual(widgetInks.map(\.level), [100, -3, 5, -2])
 expectEqual(widgetInks.map(\.isLow), [false, false, true, false])
 expectEqual(widgetInks.map(\.color), ["#000000", "#00FFFF#FF00FF#FFFF00", nil, nil])
 expectEqual(widgetInks.map(\.kind), [.ink, .ink, .ink, .ink])
-let laserInks = InkSupply.widgetSupplies(names: ["Black Toner", "Waste Toner Box", "Drum"], levels: [-3, 50, 80],
+let laserInks = InkSupply.widgetSupplies(printer: [], names: ["Black Toner", "Waste Toner Box", "Drum"], levels: [-3, 50, 80],
                                          colors: ["#000000"], types: ["toner-cartridge", "waste-toner", "opc"], lows: [])
 expectEqual(laserInks.map(\.name), ["Black"])
 expectEqual(laserInks.map(\.kind), [.toner])
@@ -230,7 +246,7 @@ expectEqual(InkSupply.Level(raw: laserInks[0].level).spoken(laserInks[0].kind), 
 let oldInk = try! JSONDecoder().decode(PrinterSnapshot.Ink.self,
                                        from: Data(#"{"name":"Black","level":40,"isLow":false}"#.utf8))
 expect(oldInk.toner == nil, "an older snapshot's ink has no toner flag")
-expect(InkSupply.widgetSupplies(names: [], levels: [50], colors: [], types: [], lows: []).isEmpty, "no names, no inks")
+expect(InkSupply.widgetSupplies(printer: [], names: [], levels: [50], colors: [], types: [], lows: []).isEmpty, "no names, no inks")
 
 // MARK: - Widget snapshot (HomeWidgets/PrinterSnapshot.swift)
 

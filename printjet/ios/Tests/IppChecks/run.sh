@@ -8,7 +8,7 @@ cd "$(dirname "$0")/../.."
 tmp="${TMPDIR:-/tmp}/printjet-ipp-checks"
 rm -rf "$tmp" && mkdir -p "$tmp/swift" "$tmp/android"
 swiftc -O -o "$tmp/checks" Sources/PrintJet/Models.swift Sources/PrintJet/IPP/IppMessage.swift \
-  Sources/PrintJet/IPP/IppPrinterInfo.swift Sources/PrintJet/IPP/Raster.swift Sources/PrintJet/IPP/StopReport.swift \
+  Sources/PrintJet/IPP/IppPrinterInfo.swift Sources/PrintJet/IPP/InkSupply.swift Sources/PrintJet/IPP/Raster.swift Sources/PrintJet/IPP/StopReport.swift \
   Tests/IppChecks/main.swift
 "$tmp/checks" "$tmp/swift"
 

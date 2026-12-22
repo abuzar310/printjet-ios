@@ -128,7 +128,8 @@ enum PrinterProbe {
         let types = (printer["marker-types"] ?? []).compactMap(\.string)
         // Ink and toner, named as in the app; waste boxes left out. Negative levels mean
         // "unknown" or "some left" (RFC 3805): kept, and drawn without an amount (InkUnknownBar).
-        for ink in InkSupply.widgetSupplies(names: names, levels: levels, colors: colors, types: types, lows: lows) {
+        for ink in InkSupply.widgetSupplies(printer: [displayName] + ["printer-make-and-model", "printer-info"].map { printer[$0]?.first?.string },
+                                                  names: names, levels: levels, colors: colors, types: types, lows: lows) {
             snap.inks.append(.init(name: ink.name, level: ink.level, color: ink.color, isLow: ink.isLow,
                                    toner: ink.kind == .toner ? true : nil))
         }

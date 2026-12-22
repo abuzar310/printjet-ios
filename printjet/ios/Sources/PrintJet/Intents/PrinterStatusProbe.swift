@@ -58,7 +58,7 @@ struct PrinterStatus: Hashable {
     /// printer-state-reasons, without "none".
     var reasons: [String] = []
     var inks: [InkLevel] = []
-    /// For an ink-tank printer whose tanks all read full: they usually can't be measured.
+    /// For an ink-tank printer without levels to show: its tanks usually can't be measured.
     var inkNote: String?
 
     var isReachable: Bool { state != .unreachable }
@@ -105,6 +105,14 @@ enum PrinterStatusProbe {
         let urls = PrinterAddresses.order(printer.allURLs, first: PrinterAddresses.remembered(printer.id))
         let endpoints = Array(IppEndpoint.candidates(urls).prefix(3))
         if !endpoints.isEmpty, let found = await IppClient.find(endpoints, timeout: 4).0 {
+            // Another printer can have this one's address: home and office networks often use the
+            // same ones. Then only this printer's own Bonjour names can still reach it.
+            if let wanted = printer.uuid, let got = found.info.uuid, wanted != got {
+                for url in urls.filter({ $0.host?.contains("._ipp") == true }).prefix(2) where await contact(url, timeout: 5) {
+                    return PrinterStatus(state: .answering)
+                }
+                return PrinterStatus(state: .unreachable)
+            }
             return status(from: found.info, printer: printer)
         }
         for url in urls.prefix(2) {
@@ -114,7 +122,9 @@ enum PrinterStatusProbe {
     }
 
     /// The intent's summary of what Get-Printer-Attributes said.
-    static func status(from info: IppPrinterInfo, printer: Printer? = nil) -> PrinterStatus {
+    static func status(from answer: IppPrinterInfo, printer: Printer? = nil) -> PrinterStatus {
+        var info = answer
+        info.dropFalseFull(names: [printer?.name, printer?.model])
         let state: PrinterStatus.State
         switch info.state {
         case 4?: state = .printing

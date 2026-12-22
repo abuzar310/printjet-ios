@@ -68,7 +68,7 @@ struct RootView: View {
         // A Word file being converted covers the tabs (Word/WordViews.swift).
         .wordConversion()
         .tabAccessory(isEnabled: printHidden && state.document != nil) {
-            JobAccessory(job: state.job, title: state.document?.title ?? "", printer: state.selected?.name,
+            JobAccessory(job: state.job, title: state.document?.title ?? "", printer: state.selected?.displayName,
                          isShowing: printHidden, onOpen: { printHidden = false }, onClose: { state.closeDocument() })
         }
         .fullScreenCover(isPresented: Binding(

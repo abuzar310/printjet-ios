@@ -9,6 +9,8 @@ final class AppState: ObservableObject {
     static let shared = AppState()
 
     @Published private(set) var discovered: [Printer] = []
+    /// Names given to printers ("Home", "Office"): PrinterNames.
+    @Published private(set) var names: [String: String] = DemoMode.isOn ? [:] : PrinterNames.load()
     @Published private(set) var manual: [Printer] = []
     @Published private(set) var scanning = false
     @Published private(set) var reachable: [String: Bool] = [:]
@@ -52,7 +54,7 @@ final class AppState: ObservableObject {
         if let waiting: PendingBacks = Self.load("pendingBacks") {
             if FileManager.default.fileExists(atPath: Self.backsFile.path) {
                 pendingBacks = waiting
-                activityJob = ActivityJob(title: waiting.title, printer: waiting.printer.name, sides: 2, sheets: waiting.sheets)
+                activityJob = ActivityJob(title: waiting.title, printer: waiting.printer.displayName, sides: 2, sheets: waiting.sheets)
             } else {
                 defaults.removeObject(forKey: "pendingBacks")
             }
@@ -62,7 +64,12 @@ final class AppState: ObservableObject {
         })
     }
 
-    var printers: [Printer] { discovered + manual }
+    /// Every printer found or added, under the names given to them.
+    var printers: [Printer] {
+        PrinterNames.apply(names, to: discovered)
+            .sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
+            + PrinterNames.apply(names, to: manual)
+    }
 
     var selected: Printer? { printers.first { $0.id == selectedID } }
 
@@ -95,6 +102,12 @@ final class AppState: ObservableObject {
         save(manual, "manual")
         choose(p)
         return nil
+    }
+
+    /// Names [p], or gives it its own name back when [name] is blank.
+    func rename(_ p: Printer, to name: String) {
+        names = PrinterNames.setting(name, for: p, in: names)
+        if !DemoMode.isOn { PrinterNames.save(names) }
     }
 
     func removeManual(_ p: Printer) {
@@ -206,7 +219,7 @@ final class AppState: ObservableObject {
     }
 
     func openTestPage() {
-        open(PrintDocument.testPage(printerName: selected?.name ?? "your printer"))
+        open(PrintDocument.testPage(printerName: selected?.displayName ?? "your printer"))
     }
 
     func closeDocument() {
@@ -294,6 +307,8 @@ final class AppState: ObservableObject {
     /// Screenshot mode: sample printers in place of a scan, with a few past jobs.
     func installDemo(printers: [Printer], selected: String) {
         discovered = printers
+        // The printers screens show one named by its owner.
+        if ["printers", "printer-ink"].contains(DemoMode.screen) { names = ["id:" + selected: "Home"] }
         for p in printers { reachable[p.id] = true }
         selectedID = selected
         history = [
@@ -330,8 +345,8 @@ final class AppState: ObservableObject {
         let pages = plan.faces.reduce(0) { $0 + $1.placements.count }
         let sides = plan.isManual ? 2 : 1, sheets = plan.passes[0].count
         // On the Lock Screen and in the Dynamic Island, and kept running if the user leaves the app.
-        activityJob = ActivityJob(title: doc.title, printer: printer.name, sides: sides, sheets: sheets)
-        PrintActivityController.start(title: doc.title, printer: printer.name,
+        activityJob = ActivityJob(title: doc.title, printer: printer.displayName, sides: sides, sheets: sheets)
+        PrintActivityController.start(title: doc.title, printer: printer.displayName,
                                       state: .init(stage: .preparing, side: 1, sides: sides, sheets: sheets))
         PrintActivityController.holdBackground()
         IppCenter.shared.beginJob()
@@ -421,13 +436,13 @@ final class AppState: ObservableObject {
     func printBacks() async {
         guard let pending = pendingBacks, !cancelling else { return }
         if case .sending? = job { return }
-        activityJob = ActivityJob(title: pending.title, printer: pending.printer.name, sides: 2, sheets: pending.sheets, side: 2)
+        activityJob = ActivityJob(title: pending.title, printer: pending.printer.displayName, sides: 2, sheets: pending.sheets, side: 2)
         guard FileManager.default.fileExists(atPath: Self.backsFile.path) else {
             pendingBacks = nil
             finish(ok: false, message: "Side 2 was lost. Print the document again.", title: pending.title, pages: pending.pages, printer: pending.printer)
             return
         }
-        PrintActivityController.startIfNeeded(title: pending.title, printer: pending.printer.name,
+        PrintActivityController.startIfNeeded(title: pending.title, printer: pending.printer.displayName,
                                               state: .init(stage: .sending, side: 2, sides: 2, sheets: pending.sheets))
         PrintActivityController.holdBackground()
         IppCenter.shared.beginJob()
@@ -450,7 +465,7 @@ final class AppState: ObservableObject {
                 }
                 // A failed side 2 stays waiting, so it can be sent again (Try again, or the Home card).
                 if ok { pendingBacks = nil }
-                finish(ok: ok, message: ok ? "Both sides sent to \(pending.printer.name)." : message + " Side 2 is kept, so you can try again.",
+                finish(ok: ok, message: ok ? "Both sides sent to \(pending.printer.displayName)." : message + " Side 2 is kept, so you can try again.",
                        title: pending.title, pages: pending.pages, printer: pending.printer)
             }
         }
@@ -569,7 +584,7 @@ final class AppState: ObservableObject {
     func cancelBacks() {
         guard let pending = pendingBacks, !cancelling else { return }
         if case .sending? = job { return }
-        activityJob = ActivityJob(title: pending.title, printer: pending.printer.name, sides: 2, sheets: pending.sheets)
+        activityJob = ActivityJob(title: pending.title, printer: pending.printer.displayName, sides: 2, sheets: pending.sheets)
         pendingBacks = nil
         finish(ok: true, message: "Printed the first side only.", title: pending.title, pages: pending.pages, printer: pending.printer)
     }
@@ -577,7 +592,7 @@ final class AppState: ObservableObject {
     private func finish(ok: Bool, message: String, title: String, pages: Int, printer: Printer) {
         cancelling = false
         job = .done(ok: ok, message: message)
-        record(HistoryEntry(title: title, pages: pages, printer: printer.name, date: Date(), ok: ok, message: message), printer: printer)
+        record(HistoryEntry(title: title, pages: pages, printer: printer.displayName, date: Date(), ok: ok, message: message), printer: printer)
     }
 
     /// Cancel print: the job stopped; [report] says how far it got.
@@ -602,7 +617,7 @@ final class AppState: ObservableObject {
         cancelling = false
         job = .cancelled(side: side, of: sides, message: message)
         guard let printer else { return }
-        record(HistoryEntry(title: title, pages: pages, printer: printer.name, date: Date(), ok: false,
+        record(HistoryEntry(title: title, pages: pages, printer: printer.displayName, date: Date(), ok: false,
                             message: message, cancelled: true), printer: printer)
     }
 

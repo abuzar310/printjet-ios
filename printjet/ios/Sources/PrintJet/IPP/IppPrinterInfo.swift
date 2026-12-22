@@ -37,6 +37,8 @@ struct IppPrinterInfo: Hashable {
     var markers: [PrinterMarker]
     /// operations-supported, as operation ids.
     var operations: [Int]
+    /// printer-uuid: which physical printer answered.
+    var uuid: String?
 
     init(_ r: IppResponse) {
         name = r.string("printer-name")
@@ -58,6 +60,7 @@ struct IppPrinterInfo: Hashable {
         }
         pwgTypes = r.strings("pwg-raster-document-type-supported")
         operations = r.ints("operations-supported")
+        uuid = r.string("printer-uuid").flatMap(Self.uuid)
 
         let names = r.strings("marker-names"), levels = r.ints("marker-levels")
         let colors = r.strings("marker-colors"), types = r.strings("marker-types")
@@ -72,12 +75,29 @@ struct IppPrinterInfo: Hashable {
                 type: i < types.count ? types[i] : nil,
                 lowLevel: i < lows.count && lows[i] >= 0 ? lows[i] : nil)
         }
+        dropFalseFull(names: [name, model])
+    }
+
+    /// An ink-tank printer's "every tank is full" becomes "unknown" (InkSupply.isFalseFull).
+    /// [names]: what the printer is called, its Bonjour name too when it is known.
+    mutating func dropFalseFull(names: [String?]) {
+        let supplies = markers.map { (level: InkSupply.Level(percent: $0.level, someLeft: $0.someLeft), type: $0.type) }
+        guard InkSupply.isFalseFull(printer: names, supplies: supplies) else { return }
+        for i in markers.indices where InkSupply.isInk(type: markers[i].type) { markers[i].level = nil }
     }
 
     /// Create-Job and Send-Document (every IPP Everywhere printer has them): the job is created
     /// first, so its job-id is known before the pages go out and Cancel can name it mid-upload.
     var createsJobs: Bool {
         operations.contains(Int(IppOperation.createJob.rawValue)) && operations.contains(Int(IppOperation.sendDocument.rawValue))
+    }
+
+    /// A printer's UUID (printer-uuid, or UUID in its Bonjour record) in one form: lower case,
+    /// without "urn:uuid:". Nil for one that is no use, such as all zeros.
+    static func uuid(_ text: String) -> String? {
+        var id = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if id.hasPrefix("urn:uuid:") { id.removeFirst("urn:uuid:".count) }
+        return id.contains { ($0.isLetter || $0.isNumber) && $0 != "0" } ? id : nil
     }
 
     /// "#00FFFF#FF00FF#FFFF00" -> three colours; "none" or anything else -> none.
@@ -345,7 +365,7 @@ extension IppRequest {
     static func printerAttributes(_ endpoint: IppEndpoint, version: UInt16 = 0x0101) -> IppRequest {
         var r = IppRequest(.getPrinterAttributes, printerURI: endpoint.printerURI, version: version)
         r.keywords("requested-attributes", [
-            "printer-name", "printer-make-and-model", "printer-state", "printer-state-reasons",
+            "printer-name", "printer-make-and-model", "printer-uuid", "printer-state", "printer-state-reasons",
             "printer-state-message", "printer-is-accepting-jobs", "document-format-supported",
             "color-supported", "sides-supported", "print-color-mode-supported", "media-supported",
             "urf-supported", "pwg-raster-document-resolution-supported", "pwg-raster-document-type-supported",

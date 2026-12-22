@@ -160,8 +160,8 @@ struct CheckPrinterIntent: AppIntent {
             return .result(dialog: "\(text)", view: PrinterStatusSnippet(name: nil, status: nil))
         }
         let status = await PrinterStatusProbe.check(target)
-        return .result(dialog: "\(Self.sentence(name: target.name, status: status))",
-                       view: PrinterStatusSnippet(name: target.name, status: status))
+        return .result(dialog: "\(Self.sentence(name: target.displayName, status: status))",
+                       view: PrinterStatusSnippet(name: target.displayName, status: status))
     }
 
     /// What Siri says: "HP Smart Tank is ready. Ink: black 80%, colour 45%."
@@ -176,7 +176,9 @@ struct CheckPrinterIntent: AppIntent {
         }
         if !status.problems.isEmpty { parts.append(status.problems.joined(separator: ". ") + ".") }
         // Every ink, an unmeasured one too: "tri-colour some ink left". A laser's are toner.
-        if !status.inks.isEmpty {
+        // An ink-tank printer's are all unknown: the note says it once.
+        let allUnknown = status.inkNote != nil && status.inks.allSatisfy { $0.supplyLevel == .unknown }
+        if !status.inks.isEmpty, !allUnknown {
             let word = status.inks.allSatisfy { $0.kind == .toner } ? "Toner" : "Ink"
             parts.append("\(word): " + status.inks.map { "\($0.label.lowercased()) \($0.supplyLevel.text($0.kind).lowercased())" }.joined(separator: ", ") + ".")
         } else if status.state == .answering {

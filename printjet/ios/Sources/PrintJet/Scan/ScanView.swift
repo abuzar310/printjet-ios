@@ -136,7 +136,7 @@ struct ScanView: View {
         }
         return state.selected == nil
             ? "Same Wi-Fi as this iPhone. Choose your printer in Printers to find its scanner faster."
-            : "Asking \(state.selected!.name) and your Wi-Fi"
+            : "Asking \(state.selected!.displayName) and your Wi-Fi"
     }
 
     /// [forgetCertificate]: the scanner's certificate changed; after a printer reset the user can
@@ -192,7 +192,7 @@ struct ScanView: View {
                 }
                 Divider().padding(.leading, 52)
                 Button { choosingPrinter = true } label: {
-                    SettingRow(symbol: "printer", title: "Printer", value: state.selected?.name ?? "Choose a printer") {
+                    SettingRow(symbol: "printer", title: "Printer", value: state.selected?.displayName ?? "Choose a printer") {
                         Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
                     }
                 }
@@ -295,8 +295,8 @@ struct ScanView: View {
 
     private var copyNote: some View {
         Text(model.settings.source == .feeder
-             ? "Put the pages in the feeder face up. Each page is scanned, then printed on \(state.selected?.name ?? "your printer")."
-             : "Put the page face down on the glass. It is scanned, then printed on \(state.selected?.name ?? "your printer").")
+             ? "Put the pages in the feeder face up. Each page is scanned, then printed on \(state.selected?.displayName ?? "your printer")."
+             : "Put the page face down on the glass. It is scanned, then printed on \(state.selected?.displayName ?? "your printer").")
             .font(.footnote).foregroundStyle(.secondary)
             .padding(.horizontal, 4)
     }

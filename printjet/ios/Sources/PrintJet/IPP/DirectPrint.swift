@@ -428,7 +428,7 @@ final class IppCenter: ObservableObject {
             case .failure(let f):
                 if f.mayHaveArrived {
                     job?.line = "No reply"
-                    return .uncertain("The whole job reached \(printer.name), but it didn't reply (\(f.message)). Check the printer before sending it again.")
+                    return .uncertain("The whole job reached \(printer.displayName), but it didn't reply (\(f.message)). Check the printer before sending it again.")
                 }
                 // A job the printer created but only got part of: cancelled before AirPrint tries.
                 if let jobID, let ref = atPrinter { await Self.quietCancel(ref, jobID) }
@@ -442,7 +442,7 @@ final class IppCenter: ObservableObject {
                 }
                 guard let ipp = reply.ipp else {
                     job?.line = "Unreadable reply"
-                    return .uncertain("\(printer.name) took the job but its reply couldn't be read. Check the printer before sending it again.")
+                    return .uncertain("\(printer.displayName) took the job but its reply couldn't be read. Check the printer before sending it again.")
                 }
                 guard ipp.ok else {
                     if twoStep, let jobID, let ref = atPrinter {
@@ -472,7 +472,7 @@ final class IppCenter: ObservableObject {
                 } else {
                     atPrinter = nil
                 }
-                return .sent("Sent to \(printer.name) over IPP. It should come out in a moment.")
+                return .sent("Sent to \(printer.displayName) over IPP. It should come out in a moment.")
             }
         }
     }

@@ -92,7 +92,7 @@ struct JobView: View {
                         Step(title: "Print side 2", state: .stopped, detail: sendDetail(2))
                     }
                 } else {
-                    Step(title: "Send to \(state.selected?.name ?? "printer")", state: .stopped, detail: sendDetail(2))
+                    Step(title: "Send to \(state.selected?.displayName ?? "printer")", state: .stopped, detail: sendDetail(2))
                 }
             }
         } else {
@@ -106,7 +106,7 @@ struct JobView: View {
                 } else {
                     Step(title: "Prepare pages", state: stepState(0))
                     Divider().padding(.leading, 52)
-                    Step(title: "Send to \(state.selected?.name ?? "printer")", state: stepState(2), detail: sendDetail(2))
+                    Step(title: "Send to \(state.selected?.displayName ?? "printer")", state: stepState(2), detail: sendDetail(2))
                 }
             }
         }
@@ -188,7 +188,7 @@ struct JobView: View {
         case .done(let ok, _)?: return ok ? "Your document is on its way" : "The printer didn't take the job"
         case .cancelled?: return "Print cancelled"
         case .sending(let side, let of)? where of == 2: return "Printing side \(side)"
-        default: return "Sending to \(state.selected?.name ?? "printer")"
+        default: return "Sending to \(state.selected?.displayName ?? "printer")"
         }
     }
 

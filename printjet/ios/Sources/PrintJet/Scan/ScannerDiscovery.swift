@@ -150,10 +150,10 @@ final class ScannerDiscovery {
                 if Task.isCancelled { return nil }
                 do {
                     let caps = try await ScannerClient(base: base).capabilities(timeout: 4)
-                    let name = caps.makeAndModel.nilIfEmpty ?? printer.name
+                    let name = caps.makeAndModel.nilIfEmpty ?? printer.displayName
                     return (Scanner(id: "printer:\(host)", name: name, base: base), .success(caps))
                 } catch ScanError.certificateChanged(let changed) {
-                    let scanner = Scanner(id: "printer:\(host)", name: printer.name, base: base, alternates: Array(bases[(i + 1)...]))
+                    let scanner = Scanner(id: "printer:\(host)", name: printer.displayName, base: base, alternates: Array(bases[(i + 1)...]))
                     return (scanner, .failure(.certificateChanged(changed)))
                 } catch {
                     // Nothing at this root: try the next.

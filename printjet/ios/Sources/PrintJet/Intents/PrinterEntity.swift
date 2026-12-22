@@ -66,8 +66,8 @@ struct PrinterEntity: AppEntity, Identifiable {
 
     init(_ printer: Printer) {
         id = printer.id
-        name = printer.name
-        detail = [printer.location, printer.capabilities.nilIfEmpty].compactMap { $0 }.joined(separator: " · ")
+        name = printer.displayName
+        detail = [printer.nickname == nil ? nil : printer.name, printer.location, printer.capabilities.nilIfEmpty].compactMap { $0 }.joined(separator: " · ")
     }
 
     var displayRepresentation: DisplayRepresentation {

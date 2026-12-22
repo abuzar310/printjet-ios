@@ -193,14 +193,19 @@ enum InkSupply {
      The widget's inks, from the marker-* values as the printer sent them (each list may be
      shorter than marker-names): ink and toner only, friendly names, the level capped at 100 and
      -2 (unknown) when missing, negative levels kept, "low" by marker-low-levels or 10%, and
-     whether it is ink or toner.
+     whether it is ink or toner. [printer]: its names, so an ink-tank printer's "all full" is
+     unknown (isFalseFull).
      */
-    static func widgetSupplies(names: [String], levels: [Int], colors: [String], types: [String],
+    static func widgetSupplies(printer: [String?], names: [String], levels: [Int], colors: [String], types: [String],
                                lows: [Int]) -> [(name: String, level: Int, color: String?, isLow: Bool, kind: Kind)] {
-        names.indices.compactMap { i in
+        let falseFull = isFalseFull(printer: printer, supplies: names.indices.map { i in
+            (Level(raw: i < levels.count ? levels[i] : nil), i < types.count ? types[i] : nil)
+        })
+        return names.indices.compactMap { i in
             let type = i < types.count ? types[i] : nil
             guard isInk(type: type) else { return nil }
-            let level = i < levels.count ? min(levels[i], 100) : -2
+            var level = i < levels.count ? min(levels[i], 100) : -2
+            if falseFull, level >= 0 { level = -2 }
             let lowMark = i < lows.count && lows[i] >= 0 ? lows[i] : 10
             return (friendlyName(names[i]), level, i < colors.count ? colors[i] : nil, level >= 0 && level <= lowMark,
                     Kind(type: type))
@@ -234,20 +239,24 @@ enum InkSupply {
         }
     }
 
+    /// True for an ink-tank printer that reports every ink full: it says so whatever is in the
+    /// tanks, so that 100% is not a level. Levels that differ from full mean it does measure or
+    /// estimate its ink. Toner never counts.
+    static func isFalseFull(printer names: [String?], supplies: [(level: Level, type: String?)]) -> Bool {
+        if supplies.contains(where: { $0.type?.lowercased().contains("toner") == true }) { return false }
+        let inks = supplies.filter { isInk(type: $0.type) }.map(\.level)
+        return inks.contains(.percent(100)) && inks.allSatisfy { $0.percent == nil || $0.percent == 100 } && isInkTankPrinter(names)
+    }
+
     /**
-     The note shown under an ink-tank printer's levels when they are all full or unknown, the
-     readings such a printer gives whether or not it has ink. Nil for other printers, toner, and
-     levels that actually change (some ink tanks estimate from what was printed).
+     The note shown under an ink-tank printer's inks when none has a level to show. Nil for other
+     printers, toner, and levels that actually change (some ink tanks estimate from what was printed).
      */
     static func inkTankNote(printer names: [String?], supplies: [(level: Level, type: String?)]) -> String? {
         if supplies.contains(where: { $0.type?.lowercased().contains("toner") == true }) { return nil }
         let inks = supplies.filter { isInk(type: $0.type) }.map(\.level)
-        guard !inks.isEmpty, isInkTankPrinter(names),
-              inks.allSatisfy({ $0.percent == nil || $0.percent == 100 }) else { return nil }
-        if inks.allSatisfy({ $0 == .percent(100) }) {
-            return "Ink-tank printers like this one usually can't measure their ink, so these levels may always read full. Check the ink windows on the printer."
-        }
-        return "Ink-tank printers like this one usually can't measure their ink. Check the ink windows on the printer."
+        guard !inks.isEmpty, inks.allSatisfy({ $0.percent == nil }), isInkTankPrinter(names) else { return nil }
+        return "Ink-tank printers like this one usually can't measure their ink, so no percentage is shown. Check the ink windows on the printer."
     }
 
     // MARK: - Colours
