@@ -12,7 +12,8 @@ import CoreImage
 final class PrintDocument {
 
     enum Page {
-        case pdf(CGPDFPage)
+        /// With what was put on it afterwards: signatures, filled-in fields, drawings.
+        case pdf(CGPDFPage, marks: [PDFAnnotation])
         case image(PhotoSource)
     }
 
@@ -46,8 +47,18 @@ final class PrintDocument {
 
     private static func pdf(_ doc: PDFDocument, title: String) -> PrintDocument? {
         guard doc.pageCount > 0 else { return nil }
-        let pages = (0..<doc.pageCount).compactMap { doc.page(at: $0)?.pageRef }.map(Page.pdf)
+        let pages = (0..<doc.pageCount).compactMap { i -> Page? in
+            guard let page = doc.page(at: i), let ref = page.pageRef else { return nil }
+            return .pdf(ref, marks: page.annotations.filter(prints))
+        }
         return pages.isEmpty ? nil : PrintDocument(title: title, pages: pages, owners: [doc])
+    }
+
+    /// Whether a mark on a page belongs on paper: a note's pop-up or the frame of a link doesn't.
+    private static func prints(_ mark: PDFAnnotation) -> Bool {
+        let flags = (mark.value(forAnnotationKey: .flags) as? NSNumber)?.intValue ?? 0
+        let hidden = 2, print = 4
+        return mark.type != "Popup" && flags & print != 0 && flags & hidden == 0
     }
 
     /// Pictures made in the app (the passport sheet, screenshot samples).
@@ -209,8 +220,8 @@ final class PrintDocument {
         func size(_ index: Int) -> CGSize {
             guard pages.indices.contains(index) else { return CGSize(width: 1, height: 1) }
             switch pages[index] {
-            case .pdf(let page):
-                let box = page.getBoxRect(.mediaBox)
+            case .pdf(let page, _):
+                let box = PrintDocument.shown(page)
                 return PrintDocument.rotation(page) % 180 == 0 ? box.size : CGSize(width: box.height, height: box.width)
             case .image(let photo):
                 return photo.pixelSize
@@ -341,20 +352,26 @@ final class PrintDocument {
             switch pages[index] {
             case .image(let photo):
                 photos.draw(photo, in: r, cg: cg)
-            case .pdf(let page):
-                let box = page.getBoxRect(.mediaBox)
+            case .pdf(let page, let marks):
+                let box = PrintDocument.shown(page)
                 let turn = PrintDocument.rotation(page)
                 let shown = turn % 180 == 0 ? box.size : CGSize(width: box.height, height: box.width)
                 // PDF space is y-up: flip into r, scale the shown page to it, apply the page's
-                // own /Rotate (clockwise), then move the media box to the origin.
+                // own /Rotate (clockwise), then move what shows of it to the origin.
                 cg.translateBy(x: r.minX, y: r.maxY)
                 cg.scaleBy(x: 1, y: -1)
                 cg.scaleBy(x: w / shown.width, y: h / shown.height)
                 cg.concatenate(PrintDocument.pageTransform(turn, box.size))
                 cg.translateBy(x: -box.minX, y: -box.minY)
+                cg.clip(to: box)
                 // Previews and the job draw on background threads; one PDF page at a time.
                 PrintDocument.pdfLock.lock()
                 cg.drawPDFPage(page)
+                for mark in marks {
+                    cg.saveGState()
+                    mark.draw(with: .mediaBox, in: cg)
+                    cg.restoreGState()
+                }
                 PrintDocument.pdfLock.unlock()
             }
             cg.restoreGState()
@@ -373,6 +390,12 @@ final class PrintDocument {
             }
         }
         cg.strokePath()
+    }
+
+    /// What a PDF page shows: what was cropped away isn't printed either.
+    fileprivate static func shown(_ page: CGPDFPage) -> CGRect {
+        let paper = page.getBoxRect(.mediaBox), shown = page.getBoxRect(.cropBox).intersection(paper)
+        return shown.width >= 1 && shown.height >= 1 ? shown : paper
     }
 
     fileprivate static func rotation(_ page: CGPDFPage) -> Int {

@@ -2,7 +2,7 @@ import SwiftUI
 
 /**
  The sample screens of the tools and My files: `-PJScreen tools`, `files`, `files-grid`, `doc`,
- `ask` and the like. A new tool adds its screens to [home] or [files].
+ `ask`, `tool-merge` and the like. A new tool that needs more than a document adds its screens to [home].
  */
 @MainActor
 enum DemoTools {
@@ -24,7 +24,11 @@ enum DemoTools {
         case "tools-ai": return [.allTools(.ai)]
         case "ask", "ask-chat": return [.tool(ToolStart(tool: .ask, files: screen == "ask-chat" ? file("Rental agreement").map { [ToolFile($0)] } ?? [] : []))]
         case "ask-task": return [.tool(ToolStart(tool: .ask, part: .summarise, files: file("Rental agreement").map { [ToolFile($0)] } ?? []))]
-        default: return []
+        default:
+            // `tool-merge` and the like: a tool with a document it can work on.
+            guard screen.hasPrefix("tool-"), let tool = Tool(rawValue: String(screen.dropFirst(5))) else { return [] }
+            let docs = tool == .merge ? ["Rental agreement", "Garden plan"] : [tool.takes.contains(.pdf) ? "Rental agreement" : "Market"]
+            return [.tool(ToolStart(tool: tool, files: docs.compactMap(file).map { ToolFile($0) }))]
         }
     }
 

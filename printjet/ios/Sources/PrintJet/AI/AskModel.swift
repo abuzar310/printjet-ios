@@ -422,7 +422,7 @@ final class AskModel: ObservableObject {
                 do { doc = try PdfFile.open(file.url, password: password) } catch let locked as LockedPdf { throw NeedsPassword(file: file, wrong: locked.wrong) }
                 let to = new("pdf")
                 // The AI can't open what is encrypted, even where no password is asked for.
-                if doc.isEncrypted { try PdfFile.write(PdfFile.taking(Array(0..<doc.pageCount), from: doc), to: to) } else { try FileManager.default.copyItem(at: file.url, to: to) }
+                if doc.isEncrypted { try PdfFile.write(PdfFile.unlocked(doc), to: to) } else { try FileManager.default.copyItem(at: file.url, to: to) }
                 return Attached(name: file.name, files: [Attachment(file: to, mime: Attachment.pdf)], pages: doc.pageCount, secret: !password.isEmpty)
             }.value)
         case .word, .slides, .text:
@@ -491,7 +491,7 @@ final class AskModel: ObservableObject {
             var out = doc
             if doc.isPdf {
                 let file = dir.appendingPathComponent("part-\(from)-\(to).pdf")
-                try PdfFile.write(PdfFile.taking(Array(from - doc.first...to - doc.first), from: PdfFile.open(doc.files[0].file)), to: file)
+                try PdfFile.write(PdfBinder.take(Array(from - doc.first...to - doc.first), from: PdfFile.raw(PdfFile.open(doc.files[0].file))), to: file)
                 out.files = [Attachment(file: file, mime: Attachment.pdf)]
             } else {
                 out.files = try doc.files[(from - doc.first)...(to - doc.first)].map { try Self.copy($0, to: dir) }

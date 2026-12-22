@@ -125,7 +125,7 @@ enum Tool: String, CaseIterable, Identifiable, Codable {
     }
 
     /// Whether the iPhone version has it yet. A tool joins this list with its screen (ToolScreen.swift).
-    private static let built: Set<Tool> = [.docScan, .scan, .copy, .web, .ask]
+    private static let built: Set<Tool> = [.docScan, .scan, .copy, .web, .ask, .merge, .split, .compress, .protect]
 
     var isHere: Bool { Self.built.contains(self) && (!usesAI || Claude.isAvailable) }
 

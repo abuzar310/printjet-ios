@@ -91,6 +91,10 @@ struct ToolScreen: View {
         case .scan: ScanView(mode: .scan)
         case .copy: ScanView(mode: .copy)
         case .ask: AskView(start: start)
+        case .merge: MergeView(start: start)
+        case .split: SplitView(start: start)
+        case .compress: CompressView(start: start)
+        case .protect: ProtectView(start: start)
         default: EmptyStateView(symbol: start.tool.symbol, title: start.title, message: "This tool isn't in the iPhone version yet.")
         }
     }

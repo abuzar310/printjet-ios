@@ -68,18 +68,18 @@ jobs:
             xcrun simctl launch "$DEVICE" app.printjet.ios -PJScreen "$1"
             # The passport screens load a photo and scroll first; give them longer. The Live
             # Activity screens measure and scale their drawing once laid out.
-            case "$1" in passport-*) sleep 12 ;; web-preview) sleep 25 ;; word-*|defaults-word) sleep 15 ;; live-activity*|docscan*|viewer*) sleep 8 ;; *) sleep 6 ;; esac
+            case "$1" in passport-*) sleep 12 ;; web-preview|tool-checks) sleep 25 ;; word-*|defaults-word) sleep 15 ;; live-activity*|docscan*|viewer*) sleep 8 ;; *) sleep 6 ;; esac
             xcrun simctl io "$DEVICE" screenshot "shots/$2.png"
           }
           xcrun simctl ui "$DEVICE" appearance light
           n=1
-          # Feature branch (full-screen viewer, new-document settings, Paper sheet): only the
-          # screens it adds or changes, to spare Mac minutes.
-          for s in document viewer viewer-zoomed defaults-first defaults-word paper pages layout size settings; do
+          # Feature branch (tools, My files, Ask AI): only the screens it adds or changes, to spare
+          # Mac minutes. tool-checks tries what only an iPhone can run, and says what failed.
+          for s in tool-checks home-new home tools tools-ai files files-folder doc-pdf doc-word doc-picture ask ask-chat ask-task tool-merge tool-split tool-compress tool-protect document viewer; do
             shoot "$s" "$(printf %02d $n)-$s"; n=$((n+1))
           done
           xcrun simctl ui "$DEVICE" appearance dark
-          for s in document viewer viewer-zoomed paper; do
+          for s in home tools files doc-pdf ask-chat tool-merge tool-split tool-compress; do
             shoot "$s" "$(printf %02d $n)-$s-dark"; n=$((n+1))
           done
           ls -la shots

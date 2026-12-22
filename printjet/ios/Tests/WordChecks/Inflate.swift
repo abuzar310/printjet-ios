@@ -68,10 +68,11 @@ enum ZipFallbackInflate {
     private static let distBase = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577]
     private static let distExtra = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13]
 
-    static func inflate(_ data: Data, expected: Int) -> Data? {
+    /// [expected]: how many bytes it must come to, if that is known.
+    static func inflate(_ data: Data, expected: Int? = nil) -> Data? {
         var r = Reader(b: [UInt8](data))
         var out: [UInt8] = []
-        out.reserveCapacity(expected)
+        out.reserveCapacity(expected ?? data.count * 3)
         var last = 0
         repeat {
             guard let fin = r.bits(1), let type = r.bits(2) else { return nil }
@@ -139,13 +140,13 @@ enum ZipFallbackInflate {
                         guard d <= out.count else { return nil }
                         for _ in 0..<len { out.append(out[out.count - d]) }
                     }
-                    if out.count > expected { return nil }
+                    if let expected, out.count > expected { return nil }
                 }
             default:
                 return nil
             }
-            if out.count > expected { return nil }
+            if let expected, out.count > expected { return nil }
         } while last == 0
-        return out.count == expected ? Data(out) : nil
+        return expected == nil || out.count == expected ? Data(out) : nil
     }
 }

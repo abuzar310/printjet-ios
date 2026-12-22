@@ -22,6 +22,8 @@ struct PrintJetApp: App {
                 IntentSnippetGallery()
             } else if DemoMode.screen == "word-checks" {
                 WordChecksScreen().appTheme()
+            } else if DemoMode.screen == "tool-checks" {
+                ToolChecksScreen().appTheme()
             } else {
                 RootView()
                     .environmentObject(state)
