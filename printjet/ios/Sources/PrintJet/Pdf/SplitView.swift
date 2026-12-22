@@ -89,7 +89,7 @@ struct SplitView: View {
                 let on = choice.picked.contains(i)
                 Button { choice.tap(i) } label: {
                     VStack(spacing: 6) {
-                        PageThumb(doc: file.doc, index: i)
+                        PdfThumb(doc: file.doc, index: i)
                             .aspectRatio(0.75, contentMode: .fit)
                             .padding(6)
                             .background(on ? Color.brand.opacity(0.14) : Color.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -121,7 +121,7 @@ struct SplitView: View {
     private func cutPage(_ file: OpenPdf, _ page: Int) -> some View {
         let last = page == file.pages - 1, cut = choice.cuts.contains(page + 1)
         return VStack(spacing: 6) {
-            PageThumb(doc: file.doc, index: page).aspectRatio(0.75, contentMode: .fit).padding(6).background(Color.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            PdfThumb(doc: file.doc, index: page).aspectRatio(0.75, contentMode: .fit).padding(6).background(Color.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             Text("\(page + 1)").font(.caption.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary)
         }
         .accessibilityElement()

@@ -93,6 +93,8 @@ struct ToolFrame<Content: View>: View {
     @State private var saving: MadeFiles?
     @State private var made: [Doc] = []
     @State private var asking = false
+    /// How many screens were open with this one on top.
+    @State private var depth = 0
 
     var body: some View {
         Group {
@@ -112,8 +114,10 @@ struct ToolFrame<Content: View>: View {
             Text(keeping.lost ?? "")
         }
         .sheet(item: $sharing) { ScanShareSheet(items: $0.urls).ignoresSafeArea().presentationDetents([.medium, .large]) }
-        .sheet(item: $saving) { ExportPicker(files: $0.urls) { job.saved = true }.ignoresSafeArea() }
-        .onDisappear { if !nav.isOpen { job.stop() } }
+        .sheet(item: $saving) { FileSaver(files: $0.urls) { job.saved = true }.ignoresSafeArea() }
+        .onAppear { depth = nav.path.count }
+        // Left with Back; a screen on top of this one leaves it at work.
+        .onDisappear { if nav.path.count < depth { job.stop() } }
     }
 
     // MARK: - The bar
@@ -213,7 +217,7 @@ struct MadeFiles: Identifiable {
 }
 
 /// The iPhone's own screen for saving files somewhere in the Files app.
-struct ExportPicker: UIViewControllerRepresentable {
+struct FileSaver: UIViewControllerRepresentable {
     var files: [URL]
     var onSaved: () -> Void = {}
 

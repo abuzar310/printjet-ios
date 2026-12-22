@@ -37,7 +37,7 @@ struct MergeView: View {
                 Section {
                     ForEach(files.files) { file in
                         HStack(spacing: 14) {
-                            PageThumb(doc: file.doc, index: 0, edge: 160).frame(width: 40, height: 50)
+                            PdfThumb(doc: file.doc, index: 0, edge: 160).frame(width: 40, height: 50)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(file.name).lineLimit(2)
                                 Text(file.pages == 1 ? "1 page" : "\(file.pages) pages").font(.footnote).foregroundStyle(.secondary)

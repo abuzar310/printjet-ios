@@ -441,7 +441,7 @@ struct MarkdownText: View {
 }
 
 /// Views one after the other, going on in the next line where one is full.
-struct Flow: Layout {
+struct Flow: SwiftUI.Layout {
     var spacing: CGFloat = 8
 
     private func places(_ width: CGFloat, _ views: Subviews) -> (spots: [CGPoint], size: CGSize) {

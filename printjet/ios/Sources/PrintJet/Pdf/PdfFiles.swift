@@ -102,7 +102,7 @@ private struct PdfQuestions: ViewModifier {
 }
 
 /// Page [index] of [doc] as a small picture, drawn when it shows.
-struct PageThumb: View {
+struct PdfThumb: View {
     var doc: PDFDocument
     var index: Int
     var edge: CGFloat = 300
@@ -141,7 +141,7 @@ struct ChosenPdf: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            PageThumb(doc: file.doc, index: 0, edge: 160).frame(width: 40, height: 50)
+            PdfThumb(doc: file.doc, index: 0, edge: 160).frame(width: 40, height: 50)
             VStack(alignment: .leading, spacing: 2) {
                 Text(file.name).lineLimit(2)
                 Text(detail ?? (file.pages == 1 ? "1 page" : "\(file.pages) pages")).font(.footnote).foregroundStyle(.secondary)
