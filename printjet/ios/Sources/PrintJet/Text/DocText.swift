@@ -74,7 +74,7 @@ enum DocText {
             return HtmlText.plain(html)
         }
         var known: NSString?
-        let guess = NSString.stringEncoding(for: data, encodingOptions: [.suggestedEncodingsKey: [NSUTF8StringEncoding, NSUTF16StringEncoding, NSWindowsCP1252StringEncoding]], convertedString: &known, usedLossyConversion: nil)
+        let guess = NSString.stringEncoding(for: data, encodingOptions: [.suggestedEncodingsKey: [String.Encoding.utf8, .utf16, .windowsCP1252].map(\.rawValue)], convertedString: &known, usedLossyConversion: nil)
         return String(data: data, encoding: .utf8) ?? (guess != 0 ? known as String? : nil) ?? String(data: data, encoding: .windowsCP1252)
     }
 }
