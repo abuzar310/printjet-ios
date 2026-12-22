@@ -5,22 +5,33 @@ import UniformTypeIdentifiers
 struct HomeView: View {
     @EnvironmentObject private var state: AppState
     @Binding var tab: Tab
+    /// The screens open on top of Home.
+    @ObservedObject var nav: Navigator
+    @ObservedObject private var library = Library.shared
     @State private var photoItems: [PhotosPickerItem] = []
-    @State private var importing = false
-    /// The document picker shows Word files only (Word to PDF).
-    @State private var importingWord = false
+    /// The file picker for something to print: anything, or Word files only (Word to PDF).
+    @State private var printing: PrintSource?
     @State private var showHelp = false
     @State private var loadingPhotos = false
     /// The photo library, opened by the "Print photos" intent.
     @State private var pickingPhotos = false
-    @State private var passport = DemoMode.screen?.hasPrefix("passport-") == true
-    @State private var scanning = DocScanDemo.opensFromHome
-    @State private var scanMode: ScanMode? = DemoMode.scanMode
+    @State private var adding: PickSource?
+    @AppStorage("homeFilesTip") private var filesTip = true
     /// Narrowest tile; grows with the text size, so big text gets one tile per row.
     @ScaledMetric(relativeTo: .headline) private var tileWidth: CGFloat = 160
 
+    /// Those of the scanning tools that have a large card of their own.
+    private static let scanCards: [ToolAction] = [.tool(.docScan), .tool(.scan), .tool(.idCard), .tool(.copy)]
+
+    /// A screen an intent asks for: on top once, however often it is asked for.
+    private func shows(_ route: Route) -> Binding<Bool> {
+        Binding(get: { nav.path.contains(route) }, set: { if $0 { if !nav.path.contains(route) { nav.open(route) } } else { nav.path.removeAll { $0 == route } } })
+    }
+
+    private func start(_ action: ToolAction) { action.start(nav, state: state, print: { printing = .any }, word: { printing = .word }) }
+
     var body: some View {
-        NavigationStack {
+        ToolStack(nav: nav) {
             ScrollView {
                 VStack(spacing: 12) {
                     SideTwoCard()
@@ -31,7 +42,7 @@ struct HomeView: View {
                         PhotosPicker(selection: $photoItems, maxSelectionCount: 20, matching: .images, preferredItemEncoding: .current) {
                             ActionTile(symbol: "photo.on.rectangle", title: "Photos", subtitle: "From your library")
                         }
-                        Button { importing = true } label: {
+                        Button { printing = .any } label: {
                             ActionTile(symbol: "doc", title: "Documents", subtitle: "PDF, Word and text files")
                         }
                         Button { WebText.shared.show(.web(""), state: state) } label: {
@@ -40,7 +51,7 @@ struct HomeView: View {
                         Button { WebText.shared.show(.text(""), state: state) } label: {
                             ActionTile(symbol: "text.alignleft", title: "Text", subtitle: "Type or paste")
                         }
-                        Button { passport = true } label: {
+                        Button { nav.open(.passportPhoto) } label: {
                             ActionTile(symbol: "person.crop.square", title: "Passport photo", subtitle: "ID and visa photos")
                         }
                         Button { state.openTestPage() } label: {
@@ -49,24 +60,26 @@ struct HomeView: View {
                     }
                     .buttonStyle(.plain)
 
-                    WordHomeRow {
-                        importingWord = true
-                        importing = true
-                    }
+                    WordHomeRow { printing = .word }
 
-                    SectionTitle(text: "Scan")
+                    documents
+
+                    HStack {
+                        SectionTitle(text: "Scan")
+                        Button("See all") { nav.open(.allTools(.scan)) }.font(.subheadline.weight(.semibold)).padding(.top, 8).accessibilityLabel("See all, Scan")
+                    }
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: tileWidth), spacing: 12)], spacing: 12) {
-                        Button { scanMode = .scan } label: {
-                            ActionTile(symbol: "scanner", title: "Scan", subtitle: "To PDF or pictures")
-                        }
-                        Button { scanMode = .copy } label: {
-                            ActionTile(symbol: "doc.on.doc", title: "Copy", subtitle: "Scan and print")
-                        }
-                        Button { scanning = true } label: {
-                            ActionTile(symbol: "doc.viewfinder", title: "Scan document", subtitle: "With the camera")
+                        ForEach(Self.scanCards.filter(\.isHere)) { action in
+                            Button { start(action) } label: { ActionTile(symbol: action.symbol, title: action.title, subtitle: action.hint) }
                         }
                     }
                     .buttonStyle(.plain)
+                    let more = ToolSection.scan.actions.filter { !Self.scanCards.contains($0) && $0 != .other(.passportPhoto) }
+                    if !more.isEmpty { ToolGrid(actions: Array(more.prefix(ToolGroup.few)), onStart: start) }
+
+                    ForEach(ToolSection.here.filter { $0 != .scan }) { section in
+                        ToolGroup(section: section, without: [.other(.print), .other(.word)], onAll: { nav.open(.allTools(section)) }, onStart: start)
+                    }
 
                     Button { showHelp = true } label: {
                         Card {
@@ -107,11 +120,27 @@ struct HomeView: View {
             }
             .background(Color.page)
             .navigationTitle("PrintJet")
-            .navigationDestination(isPresented: $passport) { PassportView() }
-            .navigationDestination(isPresented: $scanning) { DocScanView(paper: state.options.paper) }
-            .navigationDestination(item: $scanMode) { ScanView(mode: $0) }
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button { nav.open(.allTools(ToolSection.here.first ?? .scan)) } label: { Label("All tools", systemImage: "square.grid.2x2") }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        if ScanSession.cameraAvailable { Button { nav.open(.docScan) } label: { Label("Scan document", systemImage: "doc.viewfinder") } }
+                        Button { adding = .files } label: { Label("Files", systemImage: "doc") }
+                        Button { adding = .photos } label: { Label("Photos", systemImage: "photo.on.rectangle") }
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                    .accessibilityLabel("Add to My files")
+                }
+            }
             .overlay {
                 if loadingPhotos { ProgressView().controlSize(.large) }
+            }
+            .picksFiles($adding, kinds: Set(DocKind.allCases), many: true) { files in
+                library.attempt { try $0.add(files.map { NewDoc($0.url, name: $0.name, take: true) }) }
+                if library.problem == nil { tab = .files }
             }
         }
         .onChange(of: photoItems) { _, items in
@@ -124,16 +153,63 @@ struct HomeView: View {
                 state.open(PrintDocument.photos(photos))
             }
         }
-        .fileImporter(isPresented: $importing,
-                      allowedContentTypes: importingWord ? WordImport.types : [.pdf, .image, .plainText] + WordImport.types) { result in
-            importingWord = false
-            if case .success(let url) = result { WebText.shared.handle(url, state: state) }
-        }
-        .onChange(of: importing) { _, now in if !now { importingWord = false } }
+        .printImporter($printing)
         .sheet(isPresented: $showHelp) { OtherAppsHelp() }
         .photosPicker(isPresented: $pickingPhotos, selection: $photoItems, maxSelectionCount: 20, matching: .images)
-        .intentRoutes(photos: $pickingPhotos, passport: $passport, scan: $scanning, documents: $importing,
-                      printerScan: Binding(get: { scanMode == .scan }, set: { scanMode = $0 ? .scan : nil }))
+        .intentRoutes(photos: $pickingPhotos, passport: shows(.passportPhoto), scan: shows(.docScan),
+                      documents: Binding(get: { printing != nil }, set: { printing = $0 ? .any : nil }), printerScan: shows(.printerScan))
+    }
+
+    // MARK: - My files
+
+    @ViewBuilder
+    private var documents: some View {
+        let recent = Array(library.tree.recent().prefix(6))
+        HStack {
+            SectionTitle(text: "Your documents")
+            if !recent.isEmpty { Button("See all") { tab = .files }.font(.subheadline.weight(.semibold)).padding(.top, 8).accessibilityLabel("See all documents") }
+        }
+        Button { nav.open(.search) } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                Text("Search your documents").foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        if recent.isEmpty {
+            if filesTip {
+                Card {
+                    HStack(alignment: .top, spacing: 12) {
+                        Image(systemName: "info.circle").foregroundStyle(Color.brand)
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("The + button adds scans and files to My files. What the tools make is kept there too.").font(.subheadline)
+                            Button("Close") { withAnimation { filesTip = false } }.font(.subheadline.weight(.semibold))
+                        }
+                    }
+                    .padding(14)
+                }
+            }
+        } else {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 14) {
+                    ForEach(recent) { doc in
+                        Button { nav.open(.doc(doc.id)) } label: {
+                            VStack(spacing: 6) {
+                                DocThumbnail(doc: doc, width: 84)
+                                Text(doc.name).font(.caption.weight(.medium)).lineLimit(2).multilineTextAlignment(.center).frame(width: 92)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(doc.name), \(doc.detail)")
+                    }
+                }
+            }
+            .scrollClipDisabled()
+        }
     }
 }
 

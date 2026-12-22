@@ -41,7 +41,7 @@ enum PhotoImport {
         }
     }
 
-    private static func file(_ item: PhotosPickerItem) async -> URL? {
+    static func file(_ item: PhotosPickerItem) async -> URL? {
         if let picked = try? await item.loadTransferable(type: PickedPhotoFile.self) { return picked.url }
         // Some providers offer only data: write it out rather than decode it whole.
         guard let data = try? await item.loadTransferable(type: Data.self) else { return nil }

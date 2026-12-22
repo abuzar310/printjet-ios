@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 
 /**
  Scan document: the camera, then a review of the pages with Original / Greyscale / Black & white,
- rotate, reorder and delete, then Print, Save to Files or Share as one PDF.
+ rotate, reorder and delete, then Print, Save or Share as one PDF.
 
  Opened from Home ([Mode.print]: Print opens the usual print screen) and from the print screen's
  "+" menu ([Mode.append]: the pages are added to the open job).
@@ -13,6 +13,8 @@ struct DocScanView: View {
     enum Mode { case print, append }
 
     var mode: Mode = .print
+    /// The scan was saved in My files.
+    var onKept: (Doc) -> Void
     @EnvironmentObject private var state: AppState
     @Environment(\.dismiss) private var dismiss
     @StateObject private var session: ScanSession
@@ -25,8 +27,9 @@ struct DocScanView: View {
     @State private var saveError: String?
     @State private var started = false
 
-    init(mode: Mode = .print, paper: Paper) {
+    init(mode: Mode = .print, paper: Paper, onKept: @escaping (Doc) -> Void = { _ in }) {
         self.mode = mode
+        self.onKept = onKept
         _session = StateObject(wrappedValue: ScanSession(paper: paper))
     }
 
@@ -244,9 +247,14 @@ struct DocScanView: View {
                     Button { Task { await share() } } label: { Image(systemName: "square.and.arrow.up").frame(minHeight: 24) }
                         .secondaryActionStyle()
                         .accessibilityLabel("Share PDF")
-                    Button { Task { await save() } } label: { Image(systemName: "folder").frame(minHeight: 24) }
-                        .secondaryActionStyle()
-                        .accessibilityLabel("Save PDF to Files")
+                    Menu {
+                        Button { Task { await keep() } } label: { Label("In My files", systemImage: "folder") }
+                        Button { Task { await save() } } label: { Label("To the Files app", systemImage: "square.and.arrow.down") }
+                    } label: {
+                        Image(systemName: "folder").frame(minHeight: 24)
+                    }
+                    .secondaryActionStyle()
+                    .accessibilityLabel("Save PDF")
                 }
                 Button { Task { await printScan() } } label: {
                     Group {
@@ -294,6 +302,24 @@ struct DocScanView: View {
             options.paper = session.paper
             if session.filter != .original { options.color = .grayscale }
             state.open(doc, temporaryOptions: options)
+        }
+    }
+
+    /// Into My files, where the other tools can work on it.
+    private func keep() async {
+        working = true
+        defer { working = false }
+        guard let url = await session.makePDFFile() else {
+            saveError = "There's no room to make the PDF."
+            return
+        }
+        do {
+            let library = Library.shared
+            let folder = try library.place(for: .scans)
+            let made = try library.change { try $0.add([NewDoc(url, name: DocNames.next(in: $0.tree.docs), take: true)], to: folder) { $0.scanned = true } }
+            if let doc = made.first { onKept(doc) }
+        } catch {
+            saveError = error.localizedDescription
         }
     }
 

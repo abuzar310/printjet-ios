@@ -14,7 +14,7 @@
     <true/>
     <!-- Passport photos: taking the photo in the app. -->
     <key>NSCameraUsageDescription</key>
-    <string>PrintJet uses the camera to take passport and ID photos.</string>
+    <string>PrintJet uses the camera to scan documents and to take passport and ID photos.</string>
     <!-- Finding printers: iOS asks once for local network access. -->
     <key>NSLocalNetworkUsageDescription</key>
     <string>PrintJet looks for printers on your Wi-Fi network.</string>

@@ -4,7 +4,11 @@ import SwiftUI
 struct PrintJetApp: App {
     @StateObject private var state = AppState.shared
 
-    init() { ThemeDemo.prepare() }
+    init() {
+        ThemeDemo.prepare()
+        ToolFolder.sweep()
+        DemoAI.install()
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -37,21 +41,26 @@ struct PrintJetApp: App {
     }
 }
 
-enum Tab: Hashable { case home, printers, activity, settings }
+enum Tab: Hashable { case home, files, printers, activity, settings }
 
-/// Four tabs; an open document covers them with the print screen.
+/// Five tabs; an open document covers them with the print screen.
 struct RootView: View {
     @EnvironmentObject private var state: AppState
     @Environment(\.scenePhase) private var phase
     @State private var tab = DemoMode.initialTab
+    @StateObject private var home = Navigator(DemoMode.isOn ? DemoTools.home : [])
+    @StateObject private var files = Navigator(DemoMode.isOn ? DemoTools.files : [])
     /// The print screen has stepped aside while its job runs on; the tab bar accessory brings it back.
     @State private var printHidden = false
 
     var body: some View {
         TabView(selection: $tab) {
-            HomeView(tab: $tab)
+            HomeView(tab: $tab, nav: home)
                 .tabItem { Label("Home", systemImage: "house") }
                 .tag(Tab.home)
+            FilesTab(nav: files)
+                .tabItem { Label("Files", systemImage: "folder") }
+                .tag(Tab.files)
             PrintersView()
                 .tabItem { Label("Printers", systemImage: "printer") }
                 .tag(Tab.printers)

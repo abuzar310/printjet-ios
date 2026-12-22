@@ -23,6 +23,7 @@ enum DemoMode {
         case "passport-tool", "passport-controls", "passport-downloads", "passport-camera": .home
         case "activity": .activity
         case "settings": .settings
+        case let s? where DemoTools.inFiles(s): .files
         default: .home
         }
     }
