@@ -8,10 +8,10 @@ enum FormatterPDF {
     /// More pages than this are left out: a runaway page shouldn't fill the extension's memory.
     static let maxPages = 60
 
-    static func render(_ formatter: UIPrintFormatter, paper: CGSize, margin: CGFloat = 36) -> Data? {
+    static func render(_ formatter: UIPrintFormatter, paper: CGSize, margin: CGFloat = 36, most: Int = maxPages) -> Data? {
         let renderer = PaperRenderer(paper: CGRect(origin: .zero, size: paper), margin: margin)
         renderer.addPrintFormatter(formatter, startingAtPageAt: 0)
-        let count = min(renderer.numberOfPages, maxPages)
+        let count = min(renderer.numberOfPages, most)
         guard count > 0 else { return nil }
         let data = NSMutableData()
         UIGraphicsBeginPDFContextToData(data, renderer.paperRect, nil)

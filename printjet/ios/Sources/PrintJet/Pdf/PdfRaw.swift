@@ -189,8 +189,11 @@ final class PdfRaw {
         version = "%PDF-1.5"
     }
 
-    init(_ file: URL) throws {
-        data = try Data(contentsOf: file, options: .mappedIfSafe)
+    convenience init(_ file: URL) throws { try self.init(Data(contentsOf: file, options: .mappedIfSafe)) }
+
+    init(_ all: Data) throws {
+        // A part of other data counts its bytes from where it was; here they count from 0.
+        data = all.startIndex == 0 ? all : Data(all)
         let first = String(decoding: data.prefix(8), as: UTF8.self)
         version = first.hasPrefix("%PDF-") ? first : "%PDF-1.5"
         guard data.count > 100, let mark = data.range(of: Data("startxref".utf8), options: .backwards, in: max(0, data.count - 2048)..<data.count) else { throw OddPdf() }

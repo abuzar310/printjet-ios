@@ -95,9 +95,33 @@ struct ToolScreen: View {
         case .split: SplitView(start: start)
         case .compress: CompressView(start: start)
         case .protect: ProtectView(start: start)
-        default: EmptyStateView(symbol: start.tool.symbol, title: start.title, message: "This tool isn't in the iPhone version yet.")
+        case .pages: PagesView(start: start)
+        case .sign: SignView(start: start)
+        case .watermark: WatermarkView(start: start)
+        case .edit: EditView(start: start)
+        case .text: GetTextView(start: start)
+        case .listen: ListenView(start: start)
+        case .translate: TranslateView(start: start)
+        case .convert: ConvertView(start: start)
+        case .share: ShareView(start: start)
+        case .zip: ZipView(start: start)
+        case .idCard: IdCardView(start: start)
+        case .qr: CodesView(start: start)
+        case .measure: MeasureView(start: start)
+        case .count: CountView(start: start)
+        case .maths: MathsView(start: start)
+        case .receipt: ReceiptView(start: start)
+        // The web address is asked for over the screen in front (ToolAction.start).
+        case .web: NotHereYet(start: start)
         }
     }
+}
+
+/// In the place of a tool that is still being built; such a tool isn't in Tool.built, so it shows nowhere.
+struct NotHereYet: View {
+    var start: ToolStart
+
+    var body: some View { EmptyStateView(symbol: start.tool.symbol, title: start.title, message: "This tool isn't in the iPhone version yet.") }
 }
 
 extension ToolAction {

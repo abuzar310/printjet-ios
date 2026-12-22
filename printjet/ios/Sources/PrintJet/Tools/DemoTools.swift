@@ -25,10 +25,12 @@ enum DemoTools {
         case "ask", "ask-chat": return [.tool(ToolStart(tool: .ask, files: screen == "ask-chat" ? file("Rental agreement").map { [ToolFile($0)] } ?? [] : []))]
         case "ask-task": return [.tool(ToolStart(tool: .ask, part: .summarise, files: file("Rental agreement").map { [ToolFile($0)] } ?? []))]
         default:
-            // `tool-merge` and the like: a tool with a document it can work on.
-            guard screen.hasPrefix("tool-"), let tool = Tool(rawValue: String(screen.dropFirst(5))) else { return [] }
+            // `tool-merge` and the like: a tool with a document it can work on; `tool-edit-addText`: one of its parts.
+            let words = screen.split(separator: "-")
+            guard words.count >= 2, words[0] == "tool", let tool = Tool(rawValue: String(words[1])) else { return [] }
             let docs = tool == .merge ? ["Rental agreement", "Garden plan"] : [tool.takes.contains(.pdf) ? "Rental agreement" : "Market"]
-            return [.tool(ToolStart(tool: tool, files: docs.compactMap(file).map { ToolFile($0) }))]
+            let part = words.count > 2 ? Shortcut(rawValue: String(words[2])) : nil
+            return [.tool(ToolStart(tool: tool, part: part, files: docs.compactMap(file).map { ToolFile($0) }))]
         }
     }
 
