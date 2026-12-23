@@ -68,7 +68,7 @@ final class ListenModel: ObservableObject {
     static let mostCharacters = 12_000
 
     init() {
-        player = ListenPlayer(voice: { DemoMode.isOn ? ListenDemoVoice() : ListenPhoneVoice() }, sound: sound) { seconds, what in
+        player = ListenPlayer(voice: { () -> ListenVoice in if DemoMode.isOn { return ListenDemoVoice() } else { return ListenPhoneVoice() } }, sound: sound) { seconds, what in
             let task = Task { @MainActor in
                 try? await Task.sleep(for: .seconds(seconds))
                 if !Task.isCancelled { what() }
@@ -205,8 +205,11 @@ final class ListenModel: ObservableObject {
     }
 
     func speak(_ language: String) {
+        // There was no voice for the other one: now it can begin.
+        let silent = now?.spoken == nil
         reading?.chosen = language
         player.setLanguage(language)
+        if silent { player.play() }
     }
 
     private func play() {
@@ -300,7 +303,7 @@ final class ListenModel: ObservableObject {
         // Not if the user has paused it: something else may be playing by now.
         if now?.isOn != false { player.prepare() }
         run += 1
-        let mine = run, time = ListenTime()
+        let mine = run, time = ListenTime("Read aloud")
         job = Task {
             var problem: String?
             do { try await block() } catch is CancellationError {} catch { problem = ToolJob.sentence(error) }
@@ -329,12 +332,12 @@ final class ListenModel: ObservableObject {
 
 /// Some time for work that isn't done yet when PrintJet leaves the screen. Once it reads aloud it has all the time.
 @MainActor
-private final class ListenTime {
+final class ListenTime {
     private var id = UIBackgroundTaskIdentifier.invalid
 
-    init() {
+    init(_ name: String) {
         // Must be over before that returns, or iOS closes the app.
-        id = UIApplication.shared.beginBackgroundTask(withName: "Read aloud") { [weak self] in MainActor.assumeIsolated { self?.end() } }
+        id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in MainActor.assumeIsolated { self?.end() } }
     }
 
     func end() {

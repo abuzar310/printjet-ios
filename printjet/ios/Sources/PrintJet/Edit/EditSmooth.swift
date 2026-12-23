@@ -55,4 +55,19 @@ enum EditSmooth {
         }
         return groups.values.max { ($0.n, $0.r) < ($1.n, $1.r) }.map { Argb(0xFF00_0000 | UInt32($0.r / $0.n) << 16 | UInt32($0.g / $0.n) << 8 | UInt32($0.b / $0.n)) }
     }
+
+    /// The colour of the writing on [paper]: that of the dots which differ most from it.
+    static func ink(_ px: [UInt8], _ paper: Argb) -> Argb {
+        let p = [16, 8, 0].map { Int(paper.value >> $0 & 255) }
+        func far(_ i: Int) -> Int { (0..<3).reduce(0) { $0 + abs(Int(px[i + $1]) - p[$1]) } }
+        let all = stride(from: 0, to: px.count - 3, by: 4), most = all.map(far).max() ?? 0
+        // Nothing but paper, as far as can be told.
+        guard most >= 60 else { return .black }
+        var sum = [0, 0, 0], n = 0
+        for i in all where far(i) * 5 >= most * 4 {
+            for c in 0..<3 { sum[c] += Int(px[i + c]) }
+            n += 1
+        }
+        return Argb(0xFF00_0000 | UInt32(sum[0] / n) << 16 | UInt32(sum[1] / n) << 8 | UInt32(sum[2] / n))
+    }
 }

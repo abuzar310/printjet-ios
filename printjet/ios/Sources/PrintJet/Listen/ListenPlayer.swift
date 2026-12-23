@@ -90,7 +90,8 @@ final class ListenPlayer {
 
     private(set) var now: ListenPlaying? { didSet { onChange(now) } }
     var onChange: (ListenPlaying?) -> Void = { _ in }
-    var languages: [String] { voice?.languages ?? [] }
+    /// What the phone's voices speak. They stay known after a voice is gone, to choose another one.
+    private(set) var languages: [String] = []
 
     private let newVoice: () -> ListenVoice
     private let sound: ListenSound
@@ -310,7 +311,8 @@ final class ListenPlayer {
         switch heard {
         case .ready:
             ready = true
-            // Its languages can be shown now.
+            languages = voice?.languages ?? []
+            // They can be shown now.
             change { _ in }
             if now?.status == .preparing { speak() }
         case .started(let id):

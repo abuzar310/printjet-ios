@@ -58,26 +58,39 @@ struct SignaturePad {
     private(set) var size: CGSize
     private let isFree: Bool
     private(set) var lines: [SignatureLine] = []
-    private var undone: [SignatureLine] = []
+    /// The lines as they were, for Undo, and as they were before that, for Redo.
+    private var before: [[SignatureLine]] = []
+    private var after: [[SignatureLine]] = []
 
     init(over picture: CGSize? = nil) { (size, isFree) = (picture ?? .zero, picture == nil) }
 
-    var canUndo: Bool { !lines.isEmpty }
-    var canRedo: Bool { !undone.isEmpty }
+    var canUndo: Bool { !before.isEmpty }
+    var canRedo: Bool { !after.isEmpty }
     var hasInk: Bool { lines.contains { !$0.erase } }
 
-    mutating func fit(_ to: CGSize) { if isFree, lines.isEmpty, undone.isEmpty { size = to } }
+    mutating func fit(_ to: CGSize) { if isFree, !canUndo, !canRedo { size = to } }
 
-    mutating func add(_ line: SignatureLine) {
-        lines.append(line)
-        undone = []
+    mutating func add(_ line: SignatureLine) { change(lines + [line]) }
+
+    /// Undo brings back what was there.
+    mutating func clear() { if !lines.isEmpty { change([]) } }
+
+    private mutating func change(_ to: [SignatureLine]) {
+        before.append(lines)
+        (lines, after) = (to, [])
     }
 
-    mutating func undo() { if let last = lines.popLast() { undone.append(last) } }
+    mutating func undo() {
+        guard let last = before.popLast() else { return }
+        after.append(lines)
+        lines = last
+    }
 
-    mutating func redo() { if let last = undone.popLast() { lines.append(last) } }
-
-    mutating func clear() { (lines, undone) = ([], []) }
+    mutating func redo() {
+        guard let next = after.popLast() else { return }
+        before.append(lines)
+        lines = next
+    }
 }
 
 /// A picture as nothing but its brightness: 0 is black, 255 white, row after row.

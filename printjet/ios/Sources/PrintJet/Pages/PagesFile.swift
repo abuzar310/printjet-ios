@@ -155,6 +155,23 @@ enum PagesFile {
         return pdf
     }
 
+    /// A JPEG without what the camera wrote into it, such as the place where it was taken: that is of no use in a PDF, and nobody would look for it there. Nil if it can't be read.
+    static func bare(_ jpeg: Data) -> Data? {
+        let d = [UInt8](jpeg)
+        guard d.count > 4, d[0] == 0xFF, d[1] == 0xD8 else { return nil }
+        var out = Data([0xFF, 0xD8]), i = 2
+        while i + 4 <= d.count, d[i] == 0xFF {
+            let kind = d[i + 1], end = i + 2 + Int(d[i + 2]) << 8 + Int(d[i + 3])
+            // From here on it is the picture itself.
+            if kind == 0xDA { return out + d[i...] }
+            guard kind != 0xFF, end > i + 3, end <= d.count else { return nil }
+            // EXIF and XMP, and what Photoshop notes.
+            if kind != 0xE1, kind != 0xED { out += d[i..<end] }
+            i = end
+        }
+        return nil
+    }
+
     /// The page for a picture: its own shape, as large as fits on A4.
     static func size(for picture: PdfSize) -> PdfSize {
         let paper = PagesSize.a4.like(picture), k = min(paper.width / picture.width, paper.height / picture.height)

@@ -1,27 +1,42 @@
 import SwiftUI
 import UIKit
 
-/// A page as it will be, with its number and the footer. While a changed one is drawn, the last picture stays.
+/// The picture of a page once it is drawn. While a changed one is drawn, the last picture stays, with the page it shows.
+struct PagesDrawn<Content: View>: View {
+    var page: PagesPage
+    var pictures: PagesPictures
+    /// The pixels of its longer side.
+    var edge: Int
+    @ViewBuilder var content: (PagesPage, UIImage?) -> Content
+    @State private var last: (page: PagesPage, picture: UIImage)?
+
+    var body: some View {
+        let there = pictures.ready(page, edge)
+        content(there == nil ? last?.page ?? page : page, there ?? last?.picture)
+            .task(id: page) { if let new = await pictures.of(page, edge) { last = (page, new) } }
+    }
+}
+
+/// A page as it will be, with its number and the footer.
 struct PagesPicture: View {
     var page: PagesPage
     /// Its place in the document, from 0.
     var index: Int
     var edit: PagesEdit
     var pictures: PagesPictures
-    /// The pixels of its longer side.
     var edge: Int
-    @State private var last: (page: PagesPage, picture: UIImage)?
 
     var body: some View {
-        let there = pictures.ready(page, edge), seen = there == nil ? last?.page ?? page : page, size = seen.shown
-        ZStack {
-            Color.white
-            if let picture = there ?? last?.picture { Image(uiImage: picture).resizable() }
-            PagesLines(page: size, lines: PagesSetter.phone.on(index, of: edit.pages.count, size, edit.numbers, edit.footer).lines)
+        PagesDrawn(page: page, pictures: pictures, edge: edge) { seen, picture in
+            let size = seen.shown
+            ZStack {
+                Color.white
+                if let picture { Image(uiImage: picture).resizable() }
+                PagesLines(page: size, lines: PagesSetter.phone.on(index, of: edit.pages.count, size, edit.numbers, edit.footer).lines)
+            }
+            .aspectRatio(size.width / size.height, contentMode: .fit)
+            .overlay(Rectangle().strokeBorder(Color(uiColor: .separator), lineWidth: 0.5))
         }
-        .aspectRatio(size.width / size.height, contentMode: .fit)
-        .overlay(Rectangle().strokeBorder(Color(uiColor: .separator), lineWidth: 0.5))
-        .task(id: page) { if let new = await pictures.of(page, edge) { last = (page, new) } }
     }
 }
 
@@ -113,6 +128,8 @@ enum PagesOrder: CaseIterable, Identifiable {
 struct PagesGrid: UIViewRepresentable {
     @ObservedObject var model: PagesModel
     @Binding var isDragging: Bool
+    /// The first page to be seen.
+    @Binding var top: Int?
     var onOpen: (Int) -> Void
 
     func makeCoordinator() -> Hand { Hand(self) }
@@ -203,6 +220,11 @@ struct PagesGrid: UIViewRepresentable {
             if let id = source?.itemIdentifier(for: path) { model.tap(id) }
         }
 
+        func scrollViewDidEndDecelerating(_ scroll: UIScrollView) { seen() }
+        func scrollViewDidEndDragging(_ scroll: UIScrollView, willDecelerate: Bool) { if !willDecelerate { seen() } }
+
+        private func seen() { grid.top = view?.indexPathsForVisibleItems.min().flatMap { source?.itemIdentifier(for: $0) } }
+
         // MARK: - Dragging
 
         /// The held page first, then those that go along, as a stack under the finger.
@@ -243,6 +265,7 @@ struct PagesGrid: UIViewRepresentable {
             line.isHidden = true
             guard let held = held(drop.session), let place = gap(drop.session), let edit = model.edit else { return }
             model.move(held, to: edit.before(place.index, but: held))
+            model.gotHint()
             show()
             for item in drop.items { if let id = item.dragItem.localObject as? Int, let path = source?.indexPath(for: id) { drop.drop(item.dragItem, toItemAt: path) } }
         }
@@ -255,7 +278,9 @@ struct PagesGrid: UIViewRepresentable {
             let finger = session.location(in: view), seen = view.indexPathsForVisibleItems.compactMap(view.layoutAttributesForItem)
             func far(_ f: CGRect) -> (CGFloat, CGFloat) { (max(0, abs(finger.y - f.midY) - f.height / 2), abs(finger.x - f.midX)) }
             guard let near = seen.min(by: { far($0.frame) < far($1.frame) }) else { return nil }
-            let f = near.frame, isRight = finger.x > f.midX, isAfter = isRight == (view.effectiveUserInterfaceLayoutDirection == .leftToRight)
+            let f = near.frame, isRightward = view.effectiveUserInterfaceLayoutDirection == .leftToRight
+            // Below all pages is the end.
+            let isAfter = (finger.x > f.midX) == isRightward || finger.y > f.maxY && near.indexPath.item == model.pages.count - 1, isRight = isAfter == isRightward
             return (near.indexPath.item + (isAfter ? 1 : 0), CGRect(x: (isRight ? f.maxX + 6 : f.minX - 6) - 2, y: f.minY, width: 4, height: f.height))
         }
     }

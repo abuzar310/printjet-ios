@@ -217,6 +217,18 @@ do {
     same("so many steps back", back, 200)
 }
 
+// MARK: - Searching
+
+do {
+    let pages = ["nothing here", TextFound.searched("Rental   agreement\nbetween Ana Lindqvist and\tthe Café Zürich about the rooms on the second floor, from the first of March on, for five years, with the cellar")]
+    same("spaces and line breaks are one", TextFound.searched("  a\n\n b\tc "), "a b c")
+    same("the words around it, whole", TextFound.excerpt("cafe zurich", in: pages), "…between Ana Lindqvist and the Café Zürich about the rooms on the second floor, from the first of March on, for five years, with the…")
+    same("over the end of a line", TextFound.excerpt(" agreement\nBETWEEN ", in: pages)?.hasPrefix("Rental agreement between Ana"), true)
+    same("at the very end", TextFound.excerpt("cellar", in: pages)?.hasSuffix("the cellar"), true)
+    check("not there, or nothing asked", TextFound.excerpt("garage", in: pages) == nil && TextFound.excerpt(" ", in: pages) == nil && TextFound.excerpt("a", in: []) == nil)
+    same("in one long word", TextFound.excerpt("x", in: [String(repeating: "a", count: 200) + "x" + String(repeating: "b", count: 200)]), "…x" + String(repeating: "b", count: 90) + "…")
+}
+
 // MARK: - Languages
 
 do {

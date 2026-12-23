@@ -547,19 +547,16 @@ func desk() {
         check("but the rest is", !d.unsaved)
     }
     do {
-        // Back closes the innermost first.
         var d = open()
         shape(&d, .star, 300, 200)
-        d.openPanel(.options)
-        d.back()
-        check("the options", d.panel == nil && d.one != nil)
-        d.back()
-        check("then what is chosen", d.selected.isEmpty && !d.canGoBack)
         d.choose(.shapes)
-        d.back()
-        check("or the tool", d.tool == nil && !d.canGoBack)
+        d.leave()
+        same("a touch beside the page leaves a tool in use", d.tool, .shapes)
+        d.stop()
         d.open(d.marks.items[0])
         same("a shape opens its options", d.panel, .options)
+        d.leave()
+        check("and closes them if there is none", d.panel == nil && d.selected.isEmpty)
         let kept = EditDesk(ruler(), sizes: [small], items: d.marks.items, page: 7)
         check("opened again, nothing is unsaved", !kept.unsaved && !kept.canUndo)
         same("on a page there is", kept.page, 0)
@@ -662,6 +659,39 @@ func fingers() {
     near("half as far on a page twice as large", d.one!.y, there.y + 50, 3)
 }
 
+// MARK: - Kept in My files
+
+func kept() throws {
+    let files = FileManager.default, dir = files.temporaryDirectory.appendingPathComponent("edit-kept-\(UUID().uuidString)")
+    defer { try? files.removeItem(at: dir) }
+    try files.createDirectory(at: dir, withIntermediateDirectories: true)
+    func file(_ name: String, _ text: String) throws -> URL {
+        let to = dir.appendingPathComponent(name)
+        try Data(text.utf8).write(to: to)
+        return to
+    }
+    let base = try file("in.pdf", "the pdf"), photo = try file("a b.jpg", "a photo"), sign = try file("s.png", "a signature")
+    func item(_ id: Int, _ look: EditLook) -> EditItem { EditItem(id: id, page: 1, x: 10.5, y: 20, w: 30, h: 40, look: look, angle: 15, set: 7) }
+    let looks: [EditLook] = [
+        .photo(EditPhoto(file: photo, width: 30, height: 20, opacity: 0.5, crop: Corners(CGRect(x: 0.1, y: 0.2, width: 0.5, height: 0.5)))), .photo(EditPhoto(file: photo, width: 30, height: 20, flipX: true)),
+        .signed(EditSigned(file: sign, width: 5, height: 2, own: .black, colour: red)), .words(EditWords(text: "Zoë\nשלום").changed(1..<3) { EditLetters(bold: true, size: $0.size + 4) }), .shape(EditShape(kind: .star, fill: nil, edge: green)),
+        .mark(EditMark(kind: .cross, colour: red)), .drawing(EditDrawing(strokes: [EditStroke(points: [p(1, 2), p(3, 4)], width: 2, colour: red, erase: false)], width: 9, height: 9, covers: false)),
+    ]
+    let items = looks.enumerated().map { item($0 + 1, $1) }, there = dir.appendingPathComponent("side/markup"), own = dir.appendingPathComponent("own")
+    try EditKept(base: base, items: items).write(to: there)
+    same("a picture used twice is there once", Set(try files.contentsOfDirectory(atPath: there.path)), ["base.pdf", "markup.json", "0.jpg", "1.png"])
+    try files.removeItem(at: photo)
+    guard let back = try EditKept.read(there, into: own) else { return check("read again", false) }
+    same("the PDF", try String(contentsOf: back.base, encoding: .utf8), "the pdf")
+    var wanted = items
+    for (i, name) in [(0, "0.jpg"), (1, "0.jpg"), (2, "1.png")] { wanted[i].look.file = own.appendingPathComponent(name) }
+    same("all objects, with their pictures in the own folder", back.items, wanted)
+    same("the pictures", try String(contentsOf: back.items[1].look.file!, encoding: .utf8), "a photo")
+    check("nothing kept is no fault", try EditKept.read(dir.appendingPathComponent("none"), into: dir.appendingPathComponent("x")) == nil)
+    check("a picture that is missing", (try? EditKept(base: base, items: items).write(to: there)) == nil)
+    check("leaves nothing half", !files.fileExists(atPath: there.path))
+}
+
 // MARK: - Dots
 
 func dots() {
@@ -687,6 +717,7 @@ objects()
 letters()
 desk()
 fingers()
+try kept()
 dots()
 try pages()
 print("\(passed) passed, \(failed) failed")

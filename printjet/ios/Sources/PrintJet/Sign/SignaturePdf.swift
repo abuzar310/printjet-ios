@@ -23,24 +23,27 @@ extension PdfRaw {
         }
     }
 
-    /// Repeats a text over the pages it is meant for. [word]: the text as a one-page PDF, as large as [look] has it. Pages of the same shape share one drawing.
-    func mark(_ look: WatermarkLook, word: PdfRaw, step: () throws -> Void = {}) throws {
+    /**
+     Repeats a text over the pages it is meant for. [word]: the text as a one-page PDF, in the middle of a
+     page that may be larger than the text's own [size]. Pages of the same shape share one drawing.
+     */
+    func mark(_ look: WatermarkLook, word: PdfRaw, size: PdfSize, step: () throws -> Void = {}) throws {
         var drawings: [[Double]: Int] = [:]
         for (i, page) in pages().enumerated() where look.isOn(i) {
             try step()
             let shown = place(page.dict).shown, shape = [shown.width, shown.height]
-            let drawing = try drawings[shape] ?? drawing(of: Self.sheet(look, word, shown), watermark: look.note)
+            let drawing = try drawings[shape] ?? drawing(of: Self.sheet(look, word, size, shown), watermark: look.note)
             drawings[shape] = drawing
             draw(drawing, over: page.number)
         }
     }
 
     /// A page of this size with nothing but the watermark on it.
-    private static func sheet(_ look: WatermarkLook, _ word: PdfRaw, _ shown: PdfSize) throws -> PdfRaw {
+    private static func sheet(_ look: WatermarkLook, _ word: PdfRaw, _ size: PdfSize, _ shown: PdfSize) throws -> PdfRaw {
         let out = PdfRaw(), drawing = try out.drawing(of: word)
         guard let own = out.box(out[drawing].dict["BBox"]) else { throw OddPdf() }
-        let size = PdfSize(width: own.width, height: own.height)
-        let lines = look.places(shown.width, shown.height, word: size).map { "q \(PdfMatrix.placed(own, size, x: $0.x, y: shown.height - $0.y, angle: WatermarkLook.angle).words) /W Do Q\n" }
+        let full = PdfSize(width: own.width, height: own.height)
+        let lines = look.places(shown.width, shown.height, word: size).map { "q \(PdfMatrix.placed(own, full, x: $0.x, y: shown.height - $0.y, angle: WatermarkLook.angle).words) /W Do Q\n" }
         let faint: PdfObject = .dict(["Type": .name("ExtGState"), "ca": .number(look.opacity), "CA": .number(look.opacity)])
         let page = out.add(PdfEntry(object: .dict([
             "Type": .name("Page"), "MediaBox": PdfBox(x0: 0, y0: 0, x1: shown.width, y1: shown.height).object,

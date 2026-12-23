@@ -142,6 +142,7 @@ func pages() throws {
     try hidden()
     try fields()
     commands()
+    try content()
 }
 
 /// Two pages that both list all drawings, as some programs write it, and have them from their folder. What is secret is

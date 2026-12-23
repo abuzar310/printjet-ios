@@ -70,6 +70,7 @@ same("Excel first column", [c.value for c in b["Sheet 4"]["A"]], ["מוצר", "�
 p = openpyxl.load_workbook(out / "prices.xlsx")["Sheet 1"]
 same("Excel from texts", [[c.value for c in r] for r in p.iter_rows(max_col=2)], [["Our prices", None], ["Tea", 1234.5], ["Coffee", 0.125], ["Code", "007"]])
 same("Excel money", p["B2"].number_format, '#,##0.00\\ "€"')
+same("a sheet of a workbook on its own", [[s.title for s in openpyxl.load_workbook(out / f"book{i}.xlsx")] for i in (1, 2)], [["Paint & tools"], ["Garden"]])
 
 # PowerPoint.
 d = pptx.Presentation(str(out / "slides.pptx"))
@@ -91,6 +92,7 @@ same("LibreOffice: a wide page", float(as_pdf("wide.docx").pages[0].mediabox.wid
 t = as_pdf("prices.xlsx").pages[0].extract_text()
 same("LibreOffice: numbers look as they did", ["1,234.50 €" in t or "1.234,50 €" in t, "12.5 %" in t or "12,5 %" in t, "007" in t], [True, True, True])
 same("LibreOffice: a sheet for each page", "Paint, white" in as_pdf("report.xlsx").pages[0].extract_text(), True)
+same("LibreOffice: a sheet of a workbook on its own", [as_pdf(f"book{i}.xlsx").pages[0].extract_text().split()[0] for i in (1, 2)], ["Paint,", "Roses"])
 same("LibreOffice: two slides", len(as_pdf("slides.pptx").pages), 2)
 
 print(f"{passed} passed, {failed} failed")

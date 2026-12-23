@@ -275,14 +275,6 @@ struct EditDesk {
         rest()
     }
 
-    /// Something is open or chosen that Back closes before the screen is left.
-    var canGoBack: Bool { part != nil || panel != nil || tool != nil || sketch != nil || !selected.isEmpty }
-
-    /// Closes what is open, the innermost first.
-    mutating func back() {
-        if part != nil { part = nil } else if panel != nil { finish() } else if tool != nil || sketch != nil { stop() } else { selected = [] }
-    }
-
     // MARK: - Objects
 
     mutating func select(_ ids: Set<Int>) {
@@ -290,6 +282,9 @@ struct EditDesk {
         // With what was only opened, the paper under it has gone.
         selected = ids.filter { marks[$0] != nil }
     }
+
+    /// Nothing is chosen any more, unless a tool is in use.
+    mutating func leave() { if tool == nil, sketch == nil { select([]) } }
 
     /// Chooses [item] and opens what it is most often chosen for.
     mutating func open(_ item: EditItem) {

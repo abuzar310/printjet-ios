@@ -148,7 +148,14 @@ do {
     pad.add(a)
     check("a new line ends that", !pad.canRedo && pad.lines.count == 2)
     pad.clear()
-    check("cleared", !pad.canUndo && !pad.canRedo)
+    check("cleared", pad.lines.isEmpty && !pad.hasInk && !pad.canRedo)
+    pad.undo()
+    same("and that taken back", pad.lines, [wipe, a])
+    pad.redo()
+    check("and done again", pad.lines.isEmpty)
+    pad.clear()
+    pad.undo()
+    same("clearing nothing is no step", pad.lines, [wipe, a])
     var over = SignaturePad(over: CGSize(width: 1400, height: 500))
     over.fit(CGSize(width: 300, height: 200))
     same("on a picture it is the picture's", over.size, CGSize(width: 1400, height: 500))
@@ -275,6 +282,117 @@ do {
     same("back on all but that one", s.all.count, 3)
 }
 
+do {
+    var s = SignatureStamps()
+    let one = s.place(ink, page: 0, at: CGPoint(x: 200, y: 200), on: a4)
+    for c in [Argb.black, .white, Argb(0xFFC6_2828)] { s.colour(one, c) }
+    same("the last colour", s[one]!.color, Argb(0xFFC6_2828))
+    s.undo()
+    same("mixing one is one step", s[one]?.color, ink.color)
+    s.undo()
+    check("placing it another", s.all.isEmpty)
+}
+
+// The fingers on the page: shown at half its size, with its left upper corner at 50, 0.
+do {
+    var zoom = ZoomPlace()
+    zoom.resize(CGSize(width: 397.5, height: 421))
+    zoom.hold(a4, margin: 0)
+    var s = SignatureStamps(), selected: Int?
+    /// Fingers that come down, go through these places and leave; where a signature was asked for.
+    func go(_ ways: [[CGPoint]]) -> CGPoint? {
+        var hand = SignatureHand(ways[0][0], zoom, s.all, selected: selected)
+        for i in 1..<max(1, ways[0].count) { hand.move(ways.map { SignatureFinger(was: $0[i - 1], now: $0[i]) }, &zoom, &s, selected: &selected) }
+        return hand.up(zoom, &s, selected: &selected)
+    }
+    func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: 50 + x / 2, y: y / 2) }
+    let asked = go([[at(200, 300), at(204, 304)]])
+    near("a tap places one there", asked!.x, 200)
+    near("and there", asked!.y, 300)
+    check("not beside the page", go([[CGPoint(x: 20, y: 200)]]) == nil)
+    let one = s.place(ink, page: 0, at: CGPoint(x: 300, y: 400), on: a4)
+    check("a tap on it selects it", go([[at(310, 405)]]) == nil && selected == one)
+    check("a tap beside it lets it go, and places none", go([[at(100, 700)]]) == nil && selected == nil && s.all.count == 1)
+
+    check("dragged", go([[at(310, 405), at(330, 405), at(350, 445)]]) == nil && selected == one)
+    near("as far as the finger went", s[one]!.middle(on: a4).x, 340)
+    near("in both ways", s[one]!.middle(on: a4).y, 440)
+    s.undo()
+    near("one step for Undo", s[one]!.middle(on: a4).x, 300)
+    check("and none before it but its placing", { s.undo(); return s.all.isEmpty && !s.canUndo }())
+}
+do {
+    var zoom = ZoomPlace()
+    zoom.resize(a4)
+    zoom.hold(a4, margin: 0)
+    var s = SignatureStamps(), selected: Int?
+    let one = s.place(ink, page: 0, at: CGPoint(x: 300, y: 400), on: a4), size = s[one]!.size(on: a4)
+    selected = one
+    // The handle, taken a little beside it: turned by 90 degrees and twice as far away.
+    let corner = CGPoint(x: 300 + size.width / 2, y: 400 + size.height / 2), d = corner.from(CGPoint(x: 300, y: 400))
+    var hand = SignatureHand(CGPoint(x: corner.x, y: corner.y), zoom, s.all, selected: selected)
+    let to = CGPoint(x: 300 - d.y * 2, y: 400 + d.x * 2)
+    hand.move([SignatureFinger(was: corner, now: to)], &zoom, &s, selected: &selected)
+    near("turned with the finger", s[one]!.angle, 90, 0.01)
+    near("larger with the finger", s[one]!.width, 0.7)
+    near("in its place", s[one]!.x, 300 / 595)
+    // Nearly there is enough.
+    hand.move([SignatureFinger(was: to, now: CGPoint(x: to.x - 10, y: to.y))], &zoom, &s, selected: &selected)
+    check("not quite upright", abs(s[one]!.angle - 90) > 0.5)
+    _ = hand.up(zoom, &s, selected: &selected)
+    near("then upright", s[one]!.angle, 90)
+    s.undo()
+
+    // Two fingers beside it, a small one that is selected.
+    let a = CGPoint(x: 100, y: 700), b = CGPoint(x: 200, y: 700)
+    hand = SignatureHand(a, zoom, s.all, selected: selected)
+    hand.move([SignatureFinger(was: a, now: CGPoint(x: 150, y: 650)), SignatureFinger(was: b, now: CGPoint(x: 150, y: 850))], &zoom, &s, selected: &selected)
+    near("twice as large", s[one]!.width, 0.7)
+    near("turned by a quarter", s[one]!.angle, 90)
+    near("moved down by half of it", s[one]!.middle(on: a4).y, 450)
+    check("the page stays", zoom.level == 1)
+    _ = hand.up(zoom, &s, selected: &selected)
+    s.undo()
+    near("undone", s[one]!.width, 0.35)
+
+    // None selected: the page.
+    selected = nil
+    hand = SignatureHand(a, zoom, s.all, selected: selected)
+    hand.move([SignatureFinger(was: a, now: CGPoint(x: 50, y: 700)), SignatureFinger(was: b, now: CGPoint(x: 250, y: 700))], &zoom, &s, selected: &selected)
+    near("two fingers enlarge it", zoom.level, 2)
+    near("what is between them stays there", zoom.toScreen(CGPoint(x: 150, y: 700)).x, 150)
+    check("no signature for that", hand.up(zoom, &s, selected: &selected) == nil && s[one]!.width == 0.35 && s.canUndo)
+    let was = zoom.corner
+    hand = SignatureHand(CGPoint(x: 300, y: 300), zoom, [], selected: nil)
+    hand.move([SignatureFinger(was: CGPoint(x: 300, y: 300), now: CGPoint(x: 290, y: 280))], &zoom, &s, selected: &selected)
+    near("one moves it then", zoom.corner.x, was.x - 10)
+}
+
+// The frame in a photo, and what Undo does with it.
+do {
+    var f = SignatureFrame(CGSize(width: 400, height: 200))
+    same("most of the photo", f.corners.box, CGRect(x: 40, y: 20, width: 320, height: 160))
+    check("nothing to undo", !f.canUndo)
+    f.step()
+    check("not moved, no step", !f.canUndo)
+    f.corners = Corners(CGRect(x: 10, y: 20, width: 100, height: 50))
+    f.step()
+    f.turn()
+    same("turned with the photo", f.size, CGSize(width: 200, height: 400))
+    same("clockwise", f.corners, Corners(CGRect(x: 130, y: 10, width: 50, height: 100)))
+    f.put(f.whole)
+    check("the frame first", f.canUndo && !f.undoesTurn)
+    f.undo()
+    same("as before", f.corners.box, CGRect(x: 130, y: 10, width: 50, height: 100))
+    check("then the turn", f.undoesTurn)
+    f.undo()
+    same("the photo as it was", f.size, CGSize(width: 400, height: 200))
+    same("and the frame", f.corners, Corners(CGRect(x: 10, y: 20, width: 100, height: 50)))
+    f.undo()
+    same("and the first one", f.corners.box, CGRect(x: 40, y: 20, width: 320, height: 160))
+    check("nothing more", !f.canUndo)
+}
+
 // The watermark: where the text stands, and its note.
 do {
     var look = WatermarkLook(), word = PdfSize(width: 120, height: 50)
@@ -368,7 +486,7 @@ do {
     var look = WatermarkLook()
     (look.text, look.pages) = ("COPY", Set(0..<7))
     let marked = bound(from)
-    try! marked.mark(look, word: letter)
+    try! marked.mark(look, word: letter, size: PdfSize(width: 400, height: 100))
     let notes = marked.pages().map { marked.watermarks(on: $0.number) }
     check("a note on each page that has it", notes.prefix(7).allSatisfy { $0 == [look.note] } && notes[7].isEmpty)
     let drawn = Set(marked.pages().compactMap { marked[marked[$0.dict["Resources"]!].dict["XObject"] ?? .null].dict["PJMark"]?.ref })

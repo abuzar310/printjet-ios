@@ -255,6 +255,20 @@ func value(_ t: [String], _ locale: String = "en_GB") -> Double? { ConvertNumber
 same("the document tells which sign is which", [value(["Price", "12,50", "1.234"]), value(["1.234,56"]), value(["1,234.56"], "de_DE")], [1234, 1234, 1.234])
 same("nothing to go by: as in this country", [value(["1.234"], "de_DE"), value(["1.234"])], [1234, 1.234])
 
+// MARK: - Turned pages
+
+// A word 30 wide and 10 high near the left upper corner of what shows of a page, 200 by 300, as it lies in the page's own points.
+let paper = CGRect(x: 20, y: 40, width: 200, height: 300), corner = CGRect(x: 5, y: 7, width: 30, height: 10)
+same("on a page as it is", ConvertWay.shown(CGRect(x: 25, y: 323, width: 30, height: 10), paper, 0), corner)
+same("turned to the right, its left is what was the bottom", ConvertWay.shown(CGRect(x: 27, y: 45, width: 10, height: 30), paper, 90), corner)
+same("upside down, its corner was the right lower one", ConvertWay.shown(CGRect(x: 185, y: 47, width: 30, height: 10), paper, 180), corner)
+same("turned to the left, its left is what was the top", ConvertWay.shown(CGRect(x: 203, y: 305, width: 10, height: 30), paper, 270), corner)
+func place(_ way: ConvertWay, _ box: CGRect) -> [Double] { let p = way.place(box, CGSize(width: 200, height: 300)); return [p.left, p.right, p.middle, p.high] }
+same("a line along the page", place(.along, corner), [5, 35, 12, 10])
+same("up its left side, from the bottom", place(.up, CGRect(x: 7, y: 265, width: 10, height: 30)), [5, 35, 12, 10])
+same("down its right side, from the top", place(.down, CGRect(x: 183, y: 5, width: 10, height: 30)), [5, 35, 12, 10])
+same("upside down, from the right lower corner", place(.over, CGRect(x: 165, y: 283, width: 30, height: 10)), [5, 35, 12, 10])
+
 // MARK: - What can become what
 
 same("a PDF", ConvertFormat.all(from: "pdf"), [.text, .word, .excel, .slides, .jpg])
@@ -262,6 +276,8 @@ same("a picture", ConvertFormat.all(from: "JPG"), [.word, .excel, .text, .slides
 for e in ["doc", "docx", "xls", "xlsx", "ppt", "pptx"] { same(e, ConvertFormat.all(from: e), [.pdf, .jpg]) }
 for e in ["txt", "rtf"] { same(e, ConvertFormat.all(from: e), [.pdf]) }
 for e in ["csv", "html", "xml", "odt", "zip", "mp3", "mp4", "", "bin", "CSV"] { same("nothing: \(e)", ConvertFormat.all(from: e), []) }
+same("endings that can become Word", ConvertFormat.endings(.word), Set(DocKind.picture.extensions + ["pdf"]))
+same("endings that can become something", ConvertFormat.endings().isDisjoint(with: ["csv", "html", "htm", "xml", "odt", "ods", "odp", "zip", "mp3"]) && ConvertFormat.endings().isSuperset(of: ["pdf", "txt", "rtf", "xls", "heic"]), true)
 same("into JPG", ConvertFormat.jpg.sources, [.pdf, .word, .excel, .slides])
 same("into Word", ConvertFormat.word.sources, [.pdf, .picture])
 same("into PDF", ConvertFormat.pdf.sources, [.picture, .word, .excel, .slides, .text])
@@ -377,6 +393,11 @@ try await ConvertDocx.write(pages.map { ConvertLayout.blocks($0, sizes) }, to: o
 try await ConvertDocx.write([[.line(MarkLine(runs: [MarkRun(text: "On a page of its own, "), MarkRun(text: "wide", italic: true)]))]], to: out.appendingPathComponent("wide.docx"), paper: .init(width: 792, height: 612))
 try await ConvertXlsx.write(ConvertSheets.of(pages, locale: Locale(identifier: "en_GB")), to: out.appendingPathComponent("report.xlsx"))
 try await ConvertXlsx.write(ConvertSheets.of(texts: [[["Our prices"], ["Tea", "1.234,50 €"], ["Coffee", "12,5 %"], ["Code", "007"]]], locale: Locale(identifier: "en_GB")), to: out.appendingPathComponent("prices.xlsx"))
+
+let book = out.appendingPathComponent("book.xlsx"), sheets = ConvertBook.sheets(book)
+same("a workbook's sheets, without the hidden one", sheets.count, 2)
+for (i, sheet) in sheets.enumerated() { try ConvertBook.copy(book, as: sheet, to: out.appendingPathComponent("book\(i + 1).xlsx")) }
+same("nothing else has sheets", ConvertBook.sheets(out.appendingPathComponent("report.docx")).count, 0)
 
 // Two pictures: one white pixel is enough for a JPEG that programs open.
 let jpeg = Data(base64Encoded: "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVP/Z")!

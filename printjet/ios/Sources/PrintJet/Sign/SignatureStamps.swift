@@ -138,6 +138,15 @@ struct SignatureStamps {
     /// Without a step for Undo: many of these make one.
     mutating func change(_ id: Int, _ by: (inout SignatureStamp) -> Void) { if let i = all.firstIndex(where: { $0.id == id }) { by(&all[i]) } }
 
+    /// One colour after the other, as while the user mixes one, is one step for Undo.
+    mutating func colour(_ id: Int, _ new: Argb) {
+        guard let now = self[id]?.color else { return }
+        var last = before.last ?? []
+        if let i = last.firstIndex(where: { $0.id == id }) { last[i].color = now }
+        if last != all { step() }
+        change(id) { $0.color = new }
+    }
+
     /// The next one over it ([up]) or under it that touches it: what it can change places with.
     func neighbour(_ stamp: SignatureStamp, up: Bool, on size: CGSize) -> SignatureStamp? {
         guard let at = all.firstIndex(where: { $0.id == stamp.id }) else { return nil }

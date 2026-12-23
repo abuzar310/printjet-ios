@@ -86,8 +86,10 @@ enum TextBidi {
     }
 
     private static let mirrors: [Unicode.Scalar: Unicode.Scalar] = {
-        let pairs = Array("()[]{}<>«»‹›≤≥⟨⟩⟪⟫⁅⁆⦅⦆【】「」『』〈〉《》〔〕（）［］｛｝".unicodeScalars)
-        return Dictionary(stride(from: 0, to: pairs.count, by: 2).flatMap { [(pairs[$0], pairs[$0 + 1]), (pairs[$0 + 1], pairs[$0])] }, uniquingKeysWith: { a, _ in a })
+        let pairs: [Unicode.Scalar] = Array("()[]{}<>«»‹›≤≥⟨⟩⟪⟫⁅⁆⦅⦆【】「」『』〈〉《》〔〕（）［］｛｝".unicodeScalars)
+        var other: [Unicode.Scalar: Unicode.Scalar] = [:]
+        for i in stride(from: 0, to: pairs.count, by: 2) { (other[pairs[i]], other[pairs[i + 1]]) = (pairs[i + 1], pairs[i]) }
+        return other
     }()
 
     private static func kind(_ u: Unicode.Scalar) -> Kind {

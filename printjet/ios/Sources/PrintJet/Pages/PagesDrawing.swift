@@ -116,7 +116,7 @@ enum PagesSources {
         guard let source = CGImageSourceCreateWithURL(file as CFURL, nil), CGImageSourceGetType(source) as String? == "public.jpeg",
               let said = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any], let turn = [1: 0, 3: 180, 6: 90, 8: 270][said[kCGImagePropertyOrientation] as? Int ?? 1],
               (said[kCGImagePropertyProfileName] as? String)?.contains("sRGB") ?? true,
-              let data = try? Data(contentsOf: file, options: .mappedIfSafe), let (width, height, parts) = PdfShrinker.jpegSize(data),
+              let data = (try? Data(contentsOf: file, options: .mappedIfSafe)).flatMap(PagesFile.bare), let (width, height, parts) = PdfShrinker.jpegSize(data),
               parts == 1 || parts == 3, Double(max(width, height)) <= edge * 1.2 else { return nil }
         return (PdfPicture(data: data, isJpeg: true, width: width, height: height, parts: parts), turn)
     }

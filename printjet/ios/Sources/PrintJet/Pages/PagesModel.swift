@@ -16,6 +16,7 @@ struct PagesQuestion: Identifiable {
     var title: String
     var message: String
     var action: String
+    var isRed = false
     var run: @MainActor () -> Void
 }
 
@@ -46,8 +47,8 @@ final class PagesModel: ObservableObject {
     /// A page to scroll to, just added.
     @Published var look: Int?
     /// Pictures on their way into the document. What the camera took may exist nowhere else, so leaving asks.
-    @Published private var isComing = false
-    /// The document has gone, with all its pages: there is nothing more to do here.
+    @Published private(set) var isComing = false
+    /// The document is in the bin, or all its pages went elsewhere: there is nothing more to do here.
     @Published private(set) var isGone = false
     @Published private(set) var hintSeen = UserDefaults.standard.bool(forKey: "pagesHint")
 
@@ -133,10 +134,7 @@ final class PagesModel: ObservableObject {
     }
 
     /// Another screen: what follows is a step of its own.
-    func pause() {
-        history?.pause()
-        notice = nil
-    }
+    func pause() { history?.pause() }
 
     private func changed() {
         notice = nil
@@ -144,7 +142,17 @@ final class PagesModel: ObservableObject {
         ticked.formIntersection(history?.now.ids ?? [])
     }
 
-    func say(_ text: String, _ action: String? = nil, stays: Bool = false, _ run: @escaping @MainActor () -> Void = {}) { notice = PagesNotice(text: text, action: action, stays: stays, run: run) }
+    func say(_ text: String, _ action: String? = nil, stays: Bool = false, _ run: @escaping @MainActor () -> Void = {}) {
+        let new = PagesNotice(text: text, action: action, stays: stays, run: run)
+        notice = new
+        UIAccessibility.post(notification: .announcement, argument: text)
+        guard !stays else { return }
+        Task { [weak self] in
+            // VoiceOver has to read it first, and find the button.
+            try? await Task.sleep(for: .seconds(UIAccessibility.isVoiceOverRunning ? 20 : 6))
+            if self?.notice?.id == new.id { self?.notice = nil }
+        }
+    }
 
     func gotHint() {
         hintSeen = true
@@ -172,7 +180,8 @@ final class PagesModel: ObservableObject {
 
     // MARK: - Pages
 
-    func move(_ ids: Set<Int>, to: Int) { change { $0.move(ids, to: to) } }
+    /// Not while a file is made: the change wouldn't be in it. The buttons are off then, but VoiceOver's actions aren't.
+    func move(_ ids: Set<Int>, to: Int) { if !job.isBusy { change { $0.move(ids, to: to) } } }
 
     /// Taps on Turn for one page in a row, for "Turn all pages": the others get the same angle on top of their own.
     func turnOne(_ id: Int) {
@@ -186,10 +195,20 @@ final class PagesModel: ObservableObject {
 
     func turn(_ ids: Set<Int>) { change { $0.turn(ids) } }
 
-    /// Removes pages; there must be others.
-    func delete(_ ids: Set<Int>) {
-        guard !ids.isSuperset(of: pages.map(\.id)), change({ $0 = $0.without(ids) }) else { return }
-        say("\(Self.count(ids.count)) deleted", "Undo") { [weak self] in self?.undo() }
+    /// Removes pages, with a way back. All of them are the document itself: back comes what is asked before it goes.
+    func delete(_ ids: Set<Int>) -> PagesQuestion? {
+        guard ids.isSuperset(of: pages.map(\.id)) else {
+            if change(nil, { $0 = $0.without(ids) }) { say("\(Self.count(ids.count)) deleted", "Undo") { [weak self] in self?.undo() } }
+            return nil
+        }
+        guard let own else {
+            say("One page has to stay.")
+            return nil
+        }
+        return PagesQuestion(title: "Delete “\(own.name)”?", message: "These are all of its pages. The document goes to the bin.", action: "Delete", isRed: true) { [weak self] in
+            guard let self else { return }
+            do { try bin(own); isGone = true } catch { say(ToolJob.sentence(error)) }
+        }
     }
 
     /// Each page once more, right after itself.
@@ -207,9 +226,34 @@ final class PagesModel: ObservableObject {
     }
 
     func addBlank(_ size: PagesSize) {
-        job.run("Adding a page") { [self] in
+        next("Adding a page") { [self] in
             let folder = folder
             add([PagesPage(id: nextId(), part: try await aside { try PagesSources.blank(size, in: folder) })])
+        }
+    }
+
+    /**
+     Cuts pages to frames, which are in points of the page as its file has it. One that takes in the
+     whole page undoes an earlier cut. For a tilted one the page becomes a picture.
+     */
+    func crop(_ frames: [Int: Corners], _ job: ToolJob, _ then: @escaping @MainActor () -> Void) {
+        let pages = pages.filter { frames[$0.id] != nil }, folder = folder
+        job.run("Cropping") { [self] in
+            let cuts = try await aside {
+                var cuts: [Int: PagesCrop] = [:]
+                for (i, page) in pages.enumerated() {
+                    try Task.checkCancellation()
+                    job.far(Double(i) / Double(pages.count))
+                    guard let c = frames[page.id] else { continue }
+                    if !PagesCrop.isStraight(c) {
+                        cuts[page.id] = PagesCrop(corners: c, flat: try autoreleasepool { try PagesSources.straightened(page.part, c, in: folder) })
+                    } else if !PagesCrop.isWhole(c, of: page.part) { cuts[page.id] = PagesCrop(corners: Corners(c.box)) }
+                }
+                return cuts
+            }
+            try Task.checkCancellation()
+            change { $0.change(Set(frames.keys)) { $0.crop = cuts[$0.id] } }
+            then()
         }
     }
 
@@ -243,7 +287,7 @@ final class PagesModel: ObservableObject {
         guard edit?.numbers == nil else { return }
         var numbers = PagesNumbers(note: Self.remembered("pagesNumbers"))
         numbers.first = true
-        change { $0.numbers = numbers }
+        change("numbers") { $0.numbers = numbers }
     }
 
     func number(_ by: (inout PagesNumbers) -> Void) {
@@ -262,16 +306,17 @@ final class PagesModel: ObservableObject {
         return new
     }
 
-    func foot(_ by: (inout PagesFooter) -> Void) {
-        let old = footer
-        var new = old
-        by(&new)
+    /// Takes [new] as the footer; one without text is none. Back comes what became of it: its frame grows with its text.
+    func foot(_ new: PagesFooter, was old: PagesFooter) -> PagesFooter {
+        var new = new
         new.text = String(new.text.prefix(PagesFooter.longest))
-        // The frame grows with the text, as high as the narrowest page needs it.
+        // As high as the narrowest page needs it; it can be pulled lower again.
         if new.text != old.text, let page = pages.map(\.shown).min(by: { $0.width / $0.height < $1.width / $1.height }) { new.lines = max(new.lines, PagesSetter.phone.lines(new, on: page)) }
         change("footer") { $0.footer = new.isEmpty ? nil : new }
-        new.text = ""
-        Self.remember("pagesFooter", new.note)
+        var look = new
+        look.text = ""
+        Self.remember("pagesFooter", look.note)
+        return new
     }
 
     func removeFooter() { change { $0.footer = nil } }
@@ -323,8 +368,8 @@ final class PagesModel: ObservableObject {
 
     /// New documents beside this one, a group of pages each. With [remove] the document itself goes once they are there.
     func split(_ groups: [Set<Int>], remove: Bool) {
-        let own = own, from = sources
-        job.run("Splitting the document") { [self] in
+        next("Splitting the document") { [self] in
+            let own = own, from = sources
             let made = try await parts(groups)
             try Task.checkCancellation()
             let library = Library.shared, folder = from.isEmpty ? nil : try library.place(for: .converted, from: from)
@@ -340,14 +385,6 @@ final class PagesModel: ObservableObject {
 
     private func bin(_ doc: Doc) throws { try Library.shared.change { try $0.bin([doc.id]) } }
 
-    func deleteDocument() {
-        guard let own else { return }
-        job.run("Deleting") { [self] in
-            try bin(own)
-            isGone = true
-        }
-    }
-
     // MARK: - Moving and copying to other documents
 
     /**
@@ -356,40 +393,43 @@ final class PagesModel: ObservableObject {
      for other changes that aren't saved yet; without pages it goes into the bin.
      */
     func send(_ ids: Set<Int>, to target: PagesTarget, move: Bool, sure: Bool = false) {
-        guard let edit, !job.isBusy else { return }
-        let own = own
-        if case .document(let doc) = target, doc.id == own?.id {
-            if move { job.problem = "These pages are in “\(doc.name)” already." } else {
+        next(move ? "Moving pages" : "Copying pages") { [self] in
+            guard let edit else { return }
+            let own = own
+            if case .document(let doc) = target, doc.id == own?.id {
+                if move { throw LibraryError("These pages are in “\(doc.name)” already.") }
                 add(edit.only(ids).pages.map { $0.again(nextId()) })
                 ticked = []
+                return
             }
-            return
-        }
-        // Only what the file has: other changes wait until they are saved.
-        let rest = own == nil || !move ? nil : saved?.without(ids), loses = rest != nil && rest != saved && rest?.pages.isEmpty == false
-        job.run(move ? "Moving pages" : "Copying pages") { [self] in
+            // Only what the file has: other changes wait until they are saved.
+            let rest = own == nil || !move ? nil : saved?.without(ids), rewrites = rest != nil && rest != saved && rest?.pages.isEmpty == false
             var there: PDFDocument?
             if case .document(let doc) = target { there = try open(doc) }
             if !sure {
                 var said: [String] = []
                 if case .document(let doc) = target { said += losses(doc, isLimited: there?.isEncrypted == true) }
-                if loses, let own, let file = files.files.first { said += losses(own, isLimited: file.doc.isEncrypted && (!file.hadPassword || PdfPassword.problem(file.password, file.password) != nil)) }
+                if rewrites, let own, let file = files.files.first { said += losses(own, isLimited: file.doc.isEncrypted && (!file.hadPassword || PdfPassword.problem(file.password, file.password) != nil)) }
                 if !said.isEmpty {
                     question = PagesQuestion(title: move ? "Move the pages?" : "Copy the pages?", message: said.joined(separator: " "), action: move ? "Move" : "Copy") { [weak self] in self?.send(ids, to: target, move: move, sure: true) }
                     return
                 }
             }
-            let name = try await put(edit.only(ids), into: target, there)
+            // Both files are written before either document changes.
+            let sent = edit.only(ids), arrives = try await written(sent, for: target, there), stays: URL?
+            if rewrites, let rest { stays = try await written(rest) } else { stays = nil }
+            try Task.checkCancellation()
+            let name = try put(arrives, into: target)
             guard move else {
                 ticked = []
                 return say("\(Self.count(ids.count)) copied to “\(name)”")
             }
-            if let own, let rest {
-                if rest.pages.isEmpty { try bin(own) } else if loses { try await save(rest, as: own) }
-                // A file from elsewhere keeps the pages until it is saved: that is a change like others.
-                saved = rest
-            }
             var now = edit.without(ids)
+            if let own, let rest {
+                if let stays { try replace(own, with: stays) } else if rest.pages.isEmpty, now.pages.isEmpty { try bin(own) }
+                // Until it is saved, a document keeps its pages if only new ones are left; so does a file from elsewhere. That is a change like others.
+                if !rest.pages.isEmpty { saved = rest }
+            }
             if now.pages.isEmpty, let rest { now = rest }
             if now.pages.isEmpty {
                 isGone = true
@@ -415,34 +455,41 @@ final class PagesModel: ObservableObject {
         } catch is LockedPdf { throw LibraryError("“\(doc.name)” has a password. Pages can't be added to it.") }
     }
 
-    /// Adds the pages of [sent] to the end of the target, and gives back its name.
-    private func put(_ sent: PagesEdit, into target: PagesTarget, _ there: PDFDocument?) async throws -> String {
-        let library = Library.shared, folder = folder
+    /// The new file of the target: its own pages and then those [sent], or only these for a new document.
+    private func written(_ sent: PagesEdit, for target: PagesTarget, _ there: PDFDocument?) async throws -> [URL] {
+        guard let there else { return try await parts([sent.ids]) }
+        let folder = folder, out = folder.appendingPathComponent(UUID().uuidString + ".pdf")
+        let (base, found) = try await aside { try PagesSources.open(there, unmark: false, in: folder) }
+        var all = PagesEdit(base: base, pages: [], numbers: found.numbers, footer: found.footer, mark: found.mark, mixed: found.isMixed)
+        all.pages = found.pages.enumerated().map { i, size in PagesPage(id: -1 - i, part: PagesPart(file: base, index: i, width: size.width, height: size.height), back: found.backs[i]) } + sent.pages
+        try await write(all, to: out)
+        return [out]
+    }
+
+    /// The document's own new file, with the password it had.
+    private func written(_ rest: PagesEdit) async throws -> URL {
+        let plain = folder.appendingPathComponent(UUID().uuidString + ".pdf"), locked = folder.appendingPathComponent(UUID().uuidString + ".pdf")
+        try await write(rest, to: plain)
+        guard let password = files.files.first?.password, PdfPassword.problem(password, password) == nil else { return plain }
+        try await aside { try PdfFile.write(PdfFile.open(plain), to: locked, password: password) }
+        return locked
+    }
+
+    /// Back comes the name of where the pages are now.
+    private func put(_ new: [URL], into target: PagesTarget) throws -> String {
+        let library = Library.shared
         switch target {
         case .folder(let id):
-            let made = try await parts([sent.ids])
-            try Task.checkCancellation()
-            _ = try library.change { try $0.add(made.map { NewDoc($0, take: true) }, to: id, from: sources) }
-            return library[id]?.name ?? "My files"
+            // What was private goes where it stays so.
+            let docs = try library.change { try $0.add(new.map { NewDoc($0, take: true) }, to: id, from: sources) }
+            return library[docs.first?.folder]?.name ?? "My files"
         case .document(let doc):
-            guard let there else { return doc.name }
-            let out = folder.appendingPathComponent(UUID().uuidString + ".pdf")
-            let (base, found) = try await aside { try PagesSources.open(there, unmark: false, in: folder) }
-            var all = PagesEdit(base: base, pages: [], numbers: found.numbers, footer: found.footer, mark: found.mark, mixed: found.isMixed)
-            all.pages = found.pages.enumerated().map { i, size in PagesPage(id: -1 - i, part: PagesPart(file: base, index: i, width: size.width, height: size.height), back: found.backs[i]) } + sent.pages
-            try await write(all, to: out)
-            try Task.checkCancellation()
-            guard try library.change({ try $0.replace(doc.id, with: out) }) != nil else { throw LibraryError("“\(doc.name)” is gone.") }
+            try replace(doc, with: new[0])
             return doc.name
         }
     }
 
-    /// Writes [edit] in the place of the document in My files, with the password it had.
-    private func save(_ edit: PagesEdit, as doc: Doc) async throws {
-        let plain = folder.appendingPathComponent(UUID().uuidString + ".pdf"), locked = folder.appendingPathComponent(UUID().uuidString + ".pdf")
-        try await write(edit, to: plain)
-        let password = files.files.first?.password ?? "", keeps = PdfPassword.problem(password, password) == nil
-        if keeps { try await aside { try PdfFile.write(PdfFile.open(plain), to: locked, password: password) } }
-        guard try Library.shared.change({ try $0.replace(doc.id, with: keeps ? locked : plain) }) != nil else { throw LibraryError("“\(doc.name)” is gone.") }
+    private func replace(_ doc: Doc, with file: URL) throws {
+        guard try Library.shared.change({ try $0.replace(doc.id, with: file) }) != nil else { throw LibraryError("“\(doc.name)” is gone.") }
     }
 }

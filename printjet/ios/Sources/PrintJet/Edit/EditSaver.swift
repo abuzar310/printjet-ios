@@ -2,18 +2,34 @@ import PDFKit
 import UIKit
 
 /**
- Writes the changes of a document into a new PDF: text as text, lines as lines. A page with Hide or Blur
- becomes a picture up to the topmost of these; what stands above is written as on any page. Off the main
- thread; it stops when its task is stopped.
+ The PDF that is worked on. It writes the changes into a new one: text as text, lines as lines. A page
+ with Hide or Blur becomes a picture up to the topmost of these; what stands above is written as on any
+ page. One thing at a time, off the main thread; it stops when its task is stopped.
  */
-enum EditSaver {
+actor EditSaver {
+    /// It reads what is asked for, and remembers it: never from two threads.
+    private let from: PdfRaw
+
+    init(_ doc: PDFDocument) throws { from = try PdfFile.raw(doc) }
+
+    /// The pages as they are shown, in points.
+    var sizes: [CGSize] {
+        from.pages().map { page in
+            let size = from.place(page.dict).shown
+            return CGSize(width: size.width, height: size.height)
+        }
+    }
+
+    var hasAttachments: Bool { EditPdf.hasAttachments(from) }
+
     /**
-     Writes [marks] on [from] to [out], and to [base] the document with what can't be undone any more. Gives
-     back the objects that aren't in [base]. [sizes]: the pages as the objects were placed on them.
+     Writes [marks] to [out], and to [base] the document with what can't be undone any more. Gives back
+     the objects that aren't in [base]. [sizes]: the pages as the objects were placed on them.
      */
-    static func write(_ from: PdfRaw, _ marks: EditMarks, sizes: [CGSize], to out: URL, base: URL, far: (Double) -> Void) throws -> [EditItem] {
+    func write(_ marks: EditMarks, sizes: [CGSize], to out: URL, base: URL, far: @Sendable (Double) -> Void) throws -> [EditItem] {
         func step() throws { try Task.checkCancellation() }
         let pdf = try EditPdf(from, step: step), covered = marks.covered.sorted()
+        for (page, places) in marks.gone.sorted(by: { $0.key < $1.key }) { try pdf.takeOut(page, places, measure: EditLettering.wide) }
         far(0.1)
         var items = marks.items
         if !covered.isEmpty {
@@ -26,7 +42,7 @@ enum EditSaver {
             for (i, page) in covered.enumerated() {
                 try step()
                 let own = marks.on(page), below = Array(own.prefix((own.lastIndex { $0.look.covers } ?? -1) + 1)), gone = Set(below.map(\.id))
-                flat.append(EditCovered(page: page, picture: try autoreleasepool { try picture(doc, page, below, sizes[page]) }, covers: covers(below, sizes[page], pdf.size(page))))
+                flat.append(EditCovered(page: page, picture: try autoreleasepool { try Self.picture(doc, page, below, sizes[page]) }, covers: Self.covers(below, sizes[page], pdf.size(page))))
                 items.removeAll { gone.contains($0.id) }
                 far(0.1 + 0.6 * Double(i + 1) / Double(covered.count))
             }
@@ -34,7 +50,7 @@ enum EditSaver {
         }
         try PdfFile.write(pdf.pdf, to: base)
         far(0.8)
-        if !items.isEmpty { try add(items, to: pdf, sizes: sizes) }
+        if !items.isEmpty { try Self.add(items, to: pdf, sizes: sizes) }
         try PdfFile.write(pdf.pdf, to: out)
         far(1)
         return items
@@ -60,21 +76,58 @@ enum EditSaver {
     }
 
     /// The part [area] of a page as it looks now, with everything on it.
-    static func part(_ from: PdfRaw, _ marks: EditMarks, _ page: Int, _ size: CGSize, _ area: CGRect) throws -> CGImage {
-        try cut(from, marks.gone[page] ?? [], page) { doc in
-            let whole = try drawn(doc, 0, marks.on(page), size)
-            guard let picture = whole.cgImage?.cropping(to: scaled(area, size, whole.size).integral) else { throw LibraryError("This part can't be taken as a picture.") }
+    func part(_ marks: EditMarks, _ page: Int, _ size: CGSize, _ area: CGRect) throws -> CGImage {
+        try cut(marks.gone[page] ?? [], page) { doc in
+            let whole = try Self.drawn(doc, 0, marks.on(page), size)
+            guard let picture = whole.cgImage?.cropping(to: Self.scaled(area, size, whole.size).integral) else { throw LibraryError("This part can't be taken as a picture.") }
             return picture
         }
     }
 
+    /// Page [page] as the screen shows it, without [places].
+    func picture(_ places: Set<EditPlace>, _ page: Int, edge: CGFloat) throws -> UIImage? { try cut(places, page) { doc in doc.page(at: 0).flatMap { DocText.image(of: $0, edge: edge) }.map { UIImage(cgImage: $0) } } }
+
     /// Page [page] alone and without [places], opened for as long as [use] needs it.
-    static func cut<T>(_ from: PdfRaw, _ places: Set<EditPlace>, _ page: Int, _ use: (PDFDocument) throws -> T) throws -> T {
-        let pdf = try EditPdf(from, only: page), folder = ToolFolder.new()
+    private func cut<T>(_ places: Set<EditPlace>, _ page: Int, _ use: (PDFDocument) throws -> T) throws -> T {
+        let pdf = try EditPdf(from, only: page)
+        try pdf.takeOut(0, places, measure: EditLettering.wide)
+        return try opened(pdf, use)
+    }
+
+    private func opened<T>(_ pdf: EditPdf, _ use: (PDFDocument) throws -> T) throws -> T {
+        let folder = ToolFolder.new()
         defer { try? FileManager.default.removeItem(at: folder) }
         let file = folder.appendingPathComponent("page.pdf")
         try PdfFile.write(pdf.pdf, to: file)
         return try use(PdfFile.open(file))
+    }
+
+    // MARK: - The page's own text and pictures
+
+    /// Long edge of a picture that is taken out of a page, in dots.
+    private static let most = 3000.0
+
+    func pieces(_ page: Int) throws -> [EditPiece] {
+        try EditPdf(from, only: page).content(0, measure: EditLettering.wide).pieces.map {
+            var own = $0
+            own.box.page = page
+            return own
+        }
+    }
+
+    /// The picture that one command draws, as it is in the PDF; what is see-through stays so.
+    func picture(at place: EditPlace, _ page: Int) throws -> CGImage {
+        let pdf = try EditPdf(from, only: page)
+        try pdf.keepOnly(0, place, most: Self.most, measure: EditLettering.wide)
+        return try opened(pdf) { doc in
+            guard let page = doc.page(at: 0)?.pageRef, let picture = EditArt.bitmap(pdf.size(0), opaque: false, { cg in
+                // PDFs count from below.
+                cg.translateBy(x: 0, y: pdf.size(0).height)
+                cg.scaleBy(x: 1, y: -1)
+                cg.drawPDFPage(page)
+            }) else { throw LibraryError("This picture can't be changed.") }
+            return picture
+        }
     }
 
     /// A PDF of one page, [size] in points, with nothing but [picture] on it.

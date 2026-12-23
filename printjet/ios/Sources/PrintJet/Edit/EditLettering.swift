@@ -40,6 +40,23 @@ enum EditLettering {
     /// How long the lines are if none is broken.
     static func wide(_ words: EditWords) -> CGFloat { measured(styled(words), endless).width }
 
+    /// The same for letters of size 1, for text that a PDF has without saying how wide it is.
+    static func wide(_ text: String, _ font: PageFont, _ bold: Bool, _ italic: Bool) -> Double {
+        text.size(withAttributes: [.font: font.font(100, bold: bold, italic: italic), .kern: 0, .ligature: 0]).width / 100
+    }
+
+    /// [piece] as an object, its letters where they were.
+    static func item(_ piece: EditPiece) -> EditItem {
+        var words = EditWords(text: piece.text ?? "", letters: EditLetters(font: piece.font, bold: piece.bold, italic: piece.italic, size: piece.size, colour: piece.colour ?? .black))
+        // How large the letters in a picture are is only a guess; how long the line is isn't.
+        if piece.places.isEmpty { words.letters.size = min(piece.size * 1.5, max(piece.size * 0.6, piece.size * piece.box.w / max(1, wide(words)))) }
+        var item = piece.box
+        let size = box(words, nil, endless), top = -item.h / 2 + piece.base - baseline(words)
+        item.middle = item.outside(CGPoint(x: -item.w / 2 - EditRuler.pad + size.width / 2, y: top + size.height / 2))
+        (item.w, item.h, item.look) = (size.width, size.height, .words(words))
+        return item
+    }
+
     /// The box for [words]: [width] wide, or as wide as they are but at most [most].
     static func box(_ words: EditWords, _ width: CGFloat?, _ most: CGFloat) -> CGSize {
         let text = styled(words), pad = EditRuler.pad

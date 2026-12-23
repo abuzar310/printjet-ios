@@ -202,7 +202,7 @@ do {
 
 // Pages put together anew. Three pages: "one" with links to both others, an address and a field that is also on "three"; chapters; a layer.
 func threePages(_ word: String = "") -> URL {
-    let text = ["one", "two", "three"].map { stream("", latin("BT /F 20 Tf 30 150 Td (\(word)\($0)) Tj ET")) }
+    let text = ["one", "two", "three"].map { stream("", latin("BT /F 20 Tf 30 150 Td (\(word)\($0)) Tj ET /OC /L BDC EMC")) }
     let link = { (what: String) in latin("<< /Type /Annot /Subtype /Link /Rect [0 0 50 20] \(what) >>") }
     let box = { (page: Int) in latin("<< /Type /Annot /Subtype /Widget /Rect [20 20 80 40] /P \(page) 0 R /Parent 15 0 R /F 4 >>") }
     return made([
@@ -308,6 +308,42 @@ do {
         _ = try PdfBinder.take([7], from: from)
         check("no such page", false)
     } catch { check("no such page", error is OddPdf) }
+}
+
+// Pages with one list of what they draw with: a page taken out has only what is on it, however that is drawn.
+do {
+    let form = "/Type /XObject /Subtype /Form /BBox [0 0 9 9]"
+    func shared(_ filter: String = "") throws -> PdfRaw {
+        try PdfRaw(made([
+            latin("<< /Type /Catalog /Pages 2 0 R >>"), latin("<< /Type /Pages /Kids [4 0 R 5 0 R 6 0 R] /Count 3 /MediaBox [0 0 200 300] /Resources 3 0 R >>"),
+            latin("<< /ProcSet [/PDF] /ColorSpace 23 0 R /Font << /T 17 0 R >> /ExtGState << /G << /SMask << /S /Alpha /G 16 0 R >> >> >> /XObject << \((1...5).map { "/P#3\($0) \($0 + 17) 0 R" }.joined(separator: " ")) /A 14 0 R /B 15 0 R >> >>"),
+            latin("<< /Type /Page /Parent 2 0 R /Contents [7 0 R 8 0 R] >>"), latin("<< /Type /Page /Parent 2 0 R /Contents 9 0 R >>"), latin("<< /Type /Page /Parent 2 0 R /Contents 10 0 R /Annots [11 0 R] >>"),
+            stream(filter, latin("/A")), stream("", latin("Do")), stream("", latin("BT /T 9 Tf (x) Tj ET")), stream("", latin("BI /W 1 ID (( EI /B Do")),
+            latin("<< /Type /Annot /Subtype /Stamp /Rect [0 0 9 9] /AP << /N << /On 12 0 R /Off 13 0 R >> >> >>"), stream(form, latin("/P5 Do")), stream(form, latin("")),
+            stream(form, latin("/P1 Do /G gs")), stream(form + " /Resources 3 0 R", latin("/P4 Do")), stream(form, latin("/P2 Do")),
+            latin("<< /Type /Font /Subtype /Type3 /CharProcs << /x 24 0 R >> >>"),
+        ] + (1...5).map { stream("/Type /XObject /Subtype /Image", latin("dots\($0)")) } + [latin("<< /DefaultRGB [/CalRGB << /Gamma [1 1 1] >>] /Mine [/CalRGB << /Gamma [2 2 2] >>] >>"), stream("", latin("/P3 Do"))]))
+    }
+    func dots(_ p: PdfRaw) -> [Int] { let text = all(p); return (1...5).filter { text.contains("dots\($0)") } }
+    let from = try shared()
+    same("a drawing without a list of its own, and a mask", dots(try bound(PdfBinder.take([0], from: from))), [1, 2])
+    same("the letters of a font", dots(try bound(PdfBinder.take([1], from: from))), [3])
+    same("a drawing with the same list, and a stamp", dots(try bound(PdfBinder.take([2], from: from))), [4, 5])
+    same("two of three pages", dots(try bound(PdfBinder.bind([from], [PagePlan(page: 1), PagePlan(page: 0)], .first))), [1, 2, 3])
+    let one = try bound(PdfBinder.take([0], from: from)), list = one[one.pages()[0].dict["Resources"] ?? .null].dict
+    same("colours that count without being named", list["ColorSpace"]?.dict.map { Array($0.keys) }, ["DefaultRGB"])
+    same("and what isn't a list of names", list["ProcSet"], .array([.name("PDF")]))
+    same("everything, if a part can't be read", dots(try bound(PdfBinder.take([0], from: shared("/Filter /Unheard")))), [1, 2, 3, 4, 5])
+    // iPhones look for what a drawing's own list lacks in that of whoever uses it. Two drawings use each other, which is wrong but mustn't matter.
+    let lacking = try PdfRaw(made([
+        latin("<< /Type /Catalog /Pages 2 0 R >>"), latin("<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 200 300] /Resources << /XObject << /C 6 0 R /E 8 0 R /P1 9 0 R /P2 10 0 R /P3 11 0 R /P4 12 0 R /P5 13 0 R >> >> >>"),
+        latin("<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>"), latin("<< /Type /Page /Parent 2 0 R >>"), stream("", latin("/C Do /E Do")),
+        stream(form + " /Resources << /XObject << /D 7 0 R /P4 11 0 R >> >>", latin("/D Do /P1 Do /P4 Do")), stream(form, latin("/P2 Do /C Do")), stream(form + " /Resources << /XObject << /C 6 0 R /E 8 0 R >> >>", latin("/C Do /E Do")),
+    ] + (1...5).map { stream("/Type /XObject /Subtype /Image", latin("dots\($0)")) }))
+    let page = try bound(PdfBinder.take([0], from: lacking)), kept = page[page[page.pages()[0].dict["Resources"] ?? .null].dict["XObject"] ?? .null].dict
+    same("what a drawing's own list lacks", kept.keys.sorted(), ["C", "E", "P1", "P2"])
+    same("and what it has, under the same name", dots(page), [1, 2, 3])
+    same("all pages keep the list as it is", try bound(PdfBinder.join([from])).pages().map { $0.dict["Resources"]?.ref != nil }, [true, true, true])
 }
 
 // Changed pages: page two is turned by 90 and shows 190 by 260 points from 10, 20.
@@ -443,7 +479,7 @@ do {
     check("a password", odd(picturePage(trailer: "/Encrypt 6 0 R")))
     try Data("no PDF at all, only text that is long enough to be looked at, and that says startxref 5, and then more".utf8).write(to: wrong)
     check("no PDF", odd(wrong))
-    // PDFKit finds such an object, and writes the PDF anew; without it a page would be empty, or missing.
+    // PdfFile.raw has PDFKit write such a file anew; as it is, a page would be empty, or missing.
     check("a page's text isn't where the table says", odd(textPages(wrong: 5)))
     check("a page isn't", odd(textPages(wrong: 6)))
     check("what nothing leads to doesn't matter", !odd(textPages(more: [latin("(nobody)")], wrong: 10)))
@@ -521,7 +557,7 @@ do {
 
 // What it will come to, as on Android.
 do {
-    same("a scan", CompressLevel.optimal.estimate(1_000_000, pages: 3, scan: true), 367_200)
+    same("a scan", CompressLevel.optimal.estimate(1_000_000, pages: 3, scan: true), 183_600)
     same("light pages", CompressLevel.optimal.estimate(40_000, pages: 1, scan: false), 34_400)
     same("heavy pages", CompressLevel.high.estimate(5_000_000, pages: 2, scan: false), 1_600_000)
 }

@@ -10,7 +10,7 @@ struct EditHandle: Equatable {
     /// Handles closer to each other than this would be in each other's way.
     fileprivate static let apart: CGFloat = 40
 
-    static func at(_ finger: CGPoint, _ all: [EditHandle], middle: CGPoint) -> EditHandle? {
+    fileprivate static func at(_ finger: CGPoint, _ all: [EditHandle], middle: CGPoint) -> EditHandle? {
         // The middle of a small object moves it.
         all.min { $0.at.far(finger) < $1.at.far(finger) }.flatMap { let off = $0.at.far(finger); return off <= reach && off < middle.far(finger) ? $0 : nil }
     }
@@ -64,6 +64,13 @@ extension EditDesk {
         return here.count == 1 ? here[0].handles(place) : here.count > 1 ? here.handles(place) : partFrame?.handles(place) ?? []
     }
 
+    /// The handle under a finger on the screen.
+    func handle(at finger: CGPoint, _ place: ZoomPlace) -> EditHandle? {
+        let here = chosen.filter { $0.page == page }
+        guard let middle = here.count > 1 ? here.frame.centre : (here.first ?? partFrame)?.middle else { return nil }
+        return EditHandle.at(finger, handles(place), middle: place.toScreen(middle))
+    }
+
     /// The object at a place of the page; [near] is as near as a finger can be off. The chosen one first, wherever in its frame.
     func object(at p: CGPoint, near: CGFloat) -> EditItem? {
         if let one, one.page == page {
@@ -81,13 +88,16 @@ extension EditDesk {
         if sketch != nil {
             if let dot = stroke(p, paper: paper(p)) { add(dot) }
         } else if placing != nil { put(p) } else if tool == nil {
-            guard let hit = object(at: p, near: Self.near(place)) else { return select([]) }
+            guard let hit = object(at: p, near: Self.near(place)) else {
+                if handle(at: place.toScreen(p), place) == nil { select([]) }
+                return
+            }
             if one?.id == hit.id, hit.look.kind == .words { openPanel(.type) } else { select([hit.id]) }
         }
     }
 
     /// A finger that rests on an object opens it.
-    mutating func press(_ p: CGPoint, _ place: ZoomPlace) { if tool == nil, let hit = object(at: p, near: Self.near(place)) { open(hit) } }
+    mutating func press(_ p: CGPoint, _ place: ZoomPlace) { if tool == nil, sketch == nil, let hit = object(at: p, near: Self.near(place)) { open(hit) } }
 }
 
 /// One finger that draws, drags a frame, pulls a handle or moves objects, from where it came down.
@@ -117,15 +127,15 @@ struct EditDrag {
         if desk.sketch != nil {
             guard inside, let new = desk.stroke(p, paper: paper(p)) else { return nil }
             (work, stroke) = (.draw, new)
-        } else if let part = desk.partFrame, case let hold = EditHandle.at(finger, part.handles(place), middle: place.toScreen(part.middle))?.hold, hold != nil || part.bounds.contains(p) {
+        } else if let part = desk.partFrame, case let hold = desk.handle(at: finger, place)?.hold, hold != nil || part.bounds.contains(p) {
             work = .part(part, hold)
         } else if desk.tool == .blur || desk.tool == .select {
             guard inside else { return nil }
             work = .frame
         } else {
             guard desk.tool == nil else { return nil }
-            let here = desk.chosen.filter { $0.page == desk.page }, handles = desk.handles(place)
-            if !here.isEmpty, let handle = EditHandle.at(finger, handles, middle: place.toScreen(here.count == 1 ? here[0].middle : here.frame.centre)) {
+            if let handle = desk.handle(at: finger, place) {
+                let here = desk.chosen.filter { $0.page == desk.page }
                 work = here.count == 1 ? handle.hold.map { .pull(here[0], $0) } ?? .turn(here[0], handle) : handle.hold.map { .sizeAll(here, $0) } ?? .turnAll(here, handle)
             } else {
                 guard let hit = desk.object(at: p, near: EditDesk.near(place)) else { return nil }

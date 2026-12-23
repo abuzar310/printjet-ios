@@ -655,5 +655,15 @@ do {
     same("the same footer is there once", stamps.count, 1)
 }
 
+do {
+    func part(_ kind: UInt8, _ words: String) -> [UInt8] { [0xFF, kind, 0, UInt8(words.utf8.count + 2)] + words.utf8 }
+    let picture = part(0xDB, "tables") + part(0xC0, "size") + part(0xDA, "scan") + [1, 0xFF, 0, 0xFF, 0xE1, 0, 9, 0xFF, 0xD9]
+    let whole = Data([0xFF, 0xD8] + part(0xE0, "JFIF") + part(0xE1, "Exif: where it was taken") + part(0xE2, "colours") + part(0xED, "Photoshop") + picture)
+    same("a photo tells no place", PagesFile.bare(whole), Data([0xFF, 0xD8] + part(0xE0, "JFIF") + part(0xE2, "colours") + picture))
+    same("nothing else changes", PagesFile.bare(Data([0xFF, 0xD8] + picture)), Data([0xFF, 0xD8] + picture))
+    same("cut off", PagesFile.bare(whole.prefix(20)), nil)
+    same("no JPEG", PagesFile.bare(Data("PNG and more".utf8)), nil)
+}
+
 print("\(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

@@ -396,6 +396,7 @@ MainActor.assumeIsolated {
         same("no voice", s.now.problem, .noVoice)
         same("doesn't read", s.now.status, .paused)
         check("the sound is free", !s.sound.taken)
+        same("another one can still be chosen", s.player.languages, ["de-DE"])
         s.languages = ["en-US"]
         s.player.play()
         same("a new voice was asked", s.voices.count, 2)

@@ -326,6 +326,16 @@ extension CGImage {
         }
     }
 
+    /// The colour of the writing on it.
+    func ink() -> Argb? {
+        var found: Argb?
+        _ = changed { px in
+            found = EditSmooth.mostCommon(px).map { EditSmooth.ink(px, $0) }
+            return false
+        }
+        return found
+    }
+
     /// The colour most of its dots have, those a few shades apart counted as the same: the paper's, not a letter's edge.
     func mostCommonColour() -> Argb? {
         var found: Argb?

@@ -10,8 +10,8 @@ struct ListenView: View {
     @State private var languages = DemoMode.screen == "tool-listen-language"
     @State private var follows = true
     @State private var password = ""
-    /// How many screens were open with this one on top.
-    @State private var depth = 0
+    /// The screens that were open with this one on top.
+    @State private var path: [Route] = []
 
     init(start: ToolStart) { _start = State(initialValue: start) }
 
@@ -53,9 +53,9 @@ struct ListenView: View {
             if let file = start.files.first { model.open(file) }
             start.files = []
         }
-        .onAppear { depth = nav.path.count }
-        // Left with Back.
-        .onDisappear { if nav.path.count < depth { model.close() } }
+        .onAppear { path = nav.path }
+        // Left with Back, or by something that opened other screens; not when one lies on top.
+        .onDisappear { if !nav.path.starts(with: path) { model.close() } }
     }
 
     private func shows(_ what: Bool) -> Binding<Bool> { Binding(get: { what }, set: { _ in }) }

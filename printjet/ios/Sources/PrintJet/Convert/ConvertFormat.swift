@@ -55,8 +55,24 @@ enum ConvertFormat: String, CaseIterable, Identifiable {
         return files.allSatisfy { DocKind.of($0.ext) == .picture || $0.scanned && $0.ext == "pdf" } ? all(from: "jpg") : []
     }
 
+    var article: String {
+        switch self {
+        case .pdf: "a PDF"
+        case .jpg: "a JPG picture"
+        case .word: "a Word file"
+        case .excel: "an Excel file"
+        case .text: "a text file"
+        case .slides: "a PowerPoint file"
+        }
+    }
+
+    /// The endings of files that can become [to], or anything at all.
+    static func endings(_ to: ConvertFormat? = nil) -> Set<String> {
+        Set(DocKind.allCases.flatMap(\.extensions).filter { ext in to.map { $0.canCome(from: ext) } ?? !all(from: ext).isEmpty })
+    }
+
     /// The kinds of files that can become this.
-    var sources: Set<DocKind> { Set(DocKind.allCases.filter { k in k.extensions.contains(where: canCome) }) }
+    var sources: Set<DocKind> { Set(Self.endings(self).map(DocKind.of)) }
 
     /// Whether a file with this ending can become this.
     func canCome(from ext: String) -> Bool { Self.all(from: ext).contains(self) }

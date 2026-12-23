@@ -56,7 +56,9 @@ struct TextTyped {
 
     /// Page [n] of [pdf], from 0, shows [picture] from now on, and nothing else.
     static func show(_ picture: PdfPicture, on n: Int, in pdf: PdfRaw) {
-        let (number, page) = pdf.pages()[n], place = pdf.place(page), at = PdfMatrix(a: place.shown.width, d: place.shown.height).then(place.fromShown)
+        let pages = pdf.pages()
+        guard pages.indices.contains(n) else { return }
+        let (number, page) = pages[n], place = pdf.place(page), at = PdfMatrix(a: place.shown.width, d: place.shown.height).then(place.fromShown)
         pdf[number].dict["Resources"] = .dict(["XObject": .dict(["Page": .ref(pdf.add(picture))])])
         pdf[number].dict["Contents"] = .ref(pdf.add(PdfEntry(object: .dict([:]), stream: Data("q \(at.words) /Page Do Q".utf8))))
     }

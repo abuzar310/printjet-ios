@@ -48,6 +48,95 @@ final class EditPdf {
         try mover.finish { try Task.checkCancellation() }
     }
 
+    // MARK: - The page's own text and pictures
+
+    private static func unread() -> LibraryError { LibraryError("PrintJet can't change this page's own text.") }
+
+    /// What page [page] has itself.
+    func content(_ page: Int, measure: @escaping EditContent.Measure) throws -> EditContent { try EditContent(pdf, pages[page], page: page, measure: measure) }
+
+    /// Takes the commands at [places] out of a page; what follows them stays where it is.
+    func takeOut(_ page: Int, _ places: Set<EditPlace>, measure: @escaping EditContent.Measure) throws {
+        guard !places.isEmpty else { return }
+        let n = pages[page], moves = try content(page, measure: measure).moves
+        guard let old = pdf.content(pdf[n].dict) else { throw Self.unread() }
+        // Pages can share their lists: this page gets its own.
+        var resources = pdf[n].dict["Resources"].map { pdf[$0].dict } ?? [:]
+        let new = try without(places, old, &resources, moves, [])
+        pdf[n].dict["Contents"] = .ref(pdf.add(pdf.packed([:], new)))
+        pdf[n].dict["Resources"] = .dict(resources)
+    }
+
+    /// What readers are told in the place of what is drawn.
+    private static let said = ["ActualText", "Alt", "E"]
+
+    private func without(_ places: Set<EditPlace>, _ content: Data, _ resources: inout [String: PdfObject], _ moves: [EditPlace: Double], _ path: EditPlace) throws -> Data {
+        var own = resources, edits: [(at: Range<Int>, new: String)] = [], n = -1, problem: (any Error)?
+        /// The parts around what is taken out.
+        var marked: [(at: Range<Int>, all: [PdfObject], hit: Bool)] = []
+        /// A name that isn't in this list yet.
+        func add(_ kind: String, _ one: PdfObject) -> String {
+            var list = own[kind].map { pdf[$0].dict } ?? [:], i = 0
+            while list["PJ\(i)"] != nil { i += 1 }
+            list["PJ\(i)"] = one
+            own[kind] = .dict(list)
+            return "/PJ\(i)"
+        }
+        func close() {
+            guard let last = marked.popLast(), last.hit, last.all.count == 2, let tag = last.all[0].name, let dict = last.all[1].dict ?? last.all[1].name.flatMap({ name in own["Properties"].flatMap { pdf[$0].dict[name] }.map { pdf[$0].dict } }) else { return }
+            // It could say what has gone.
+            let kept = dict.filter { !Self.said.contains($0.key) }
+            if kept.count < dict.count { edits.append((last.at, "/\(tag.allSatisfy { $0.isLetter && $0.isASCII } ? tag : "Span") \(add("Properties", .dict(kept))) BDC")) }
+        }
+        EditCommands(content).eachWithPlace { command, all, at in
+            n += 1
+            let here = path + [n]
+            if command == "BDC" || command == "BMC" { marked.append((at, all, false)) } else if command == "EMC" { close() }
+            let isInside = places.contains { $0.count > here.count && $0.starts(with: here) }
+            guard isInside || places.contains(here) else { return true }
+            for i in marked.indices { marked[i].hit = true }
+            do {
+                if isInside {
+                    guard let name = all.first?.name, let old = own["XObject"].flatMap({ pdf[$0].dict[name] }).map({ pdf[$0] }), let inner = pdf.decoded(old) else { throw Self.unread() }
+                    var dict = old.dict.filter { !["Length", "Filter", "DecodeParms", "F"].contains($0.key) }, new: Data
+                    if var list = dict["Resources"].map({ pdf[$0].dict }) {
+                        new = try without(places, inner, &list, moves, here)
+                        dict["Resources"] = .dict(list)
+                    } else { new = try without(places, inner, &own, moves, here) }
+                    edits.append((at, add("XObject", .ref(pdf.add(pdf.packed(dict, new)))) + " Do"))
+                } else if ["Tj", "TJ", "'", "\""].contains(command) {
+                    guard let by = moves[here] else { throw Self.unread() }
+                    let v = all.compactMap(\.number).map(PdfObject.digits)
+                    // These set the spaces and begin a new line first.
+                    edits.append((at, (command == "\"" && v.count == 2 ? "\(v[0]) Tw \(v[1]) Tc " : "") + (command == "'" || command == "\"" ? "T* " : "") + "[\(PdfObject.digits(by))] TJ"))
+                } else { edits.append((at, "")) }
+            } catch { problem = error }
+            return problem == nil
+        }
+        if let problem { throw problem }
+        while !marked.isEmpty { close() }
+        var out = Data(), from = 0
+        for one in edits.sorted(by: { $0.at.lowerBound < $1.at.lowerBound }) {
+            out.append(content.subdata(in: from..<one.at.lowerBound))
+            out.append(Data(" \(one.new) ".utf8))
+            from = one.at.upperBound
+        }
+        out.append(content.subdata(in: from..<content.count))
+        // Drawings that nothing uses any more would stay in the file if they were still listed.
+        let unused = names(content, resources, 0).subtracting(names(out, own, 0))
+        if let list = own["XObject"].map({ pdf[$0].dict }), list.keys.contains(where: unused.contains) { own["XObject"] = .dict(list.filter { !unused.contains($0.key) }) }
+        resources = own
+        return out
+    }
+
+    /// Leaves nothing on a page but the picture at [place], and makes the page as large as this has dots, but at most [most] on its long side.
+    func keepOnly(_ page: Int, _ place: EditPlace, most: Double, measure: @escaping EditContent.Measure) throws {
+        guard let picture = try content(page, measure: measure).picture(at: place) else { throw LibraryError("This picture can't be changed.") }
+        let k = min(1, most / max(picture.width, picture.height)), w = (picture.width * k).rounded(.up), h = (picture.height * k).rounded(.up), n = pages[page]
+        pdf[n].dict = ["Type": .name("Page"), "MediaBox": PdfBox(x0: 0, y0: 0, x1: w, y1: h).object, "Resources": .dict(picture.resources)].merging(pdf[n].dict.filter { $0.key == "Parent" }) { own, _ in own }
+        pdf[n].dict["Contents"] = .ref(pdf.add(pdf.packed([:], Data("\(PdfMatrix(a: w, d: h).words) ".utf8) + picture.command)))
+    }
+
     // MARK: - Fields, stamps and comments
 
     private func notes(_ page: Int) -> [Int] { (pdf[pages[page]].dict["Annots"].flatMap { pdf[$0].object.array } ?? []).compactMap(\.ref) }

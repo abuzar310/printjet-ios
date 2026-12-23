@@ -76,9 +76,10 @@ final class ListenPhoneVoice: NSObject, ListenVoice, AVSpeechSynthesizerDelegate
 
     /// The delegate is called on whatever thread it likes.
     nonisolated private func tell(_ utterance: AVSpeechUtterance, _ what: @escaping (Int) -> ListenHeard) {
+        nonisolated(unsafe) let said = utterance   // only compared
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
-                if let piece = self.given.first(where: { $0.utterance === utterance })?.piece { self.heard(what(piece)) }
+                if let piece = self.given.first(where: { $0.utterance === said })?.piece { self.heard(what(piece)) }
             }
         }
     }
@@ -194,6 +195,7 @@ final class ListenLockScreen {
         let all = MPRemoteCommandCenter.shared()
         on(all.playCommand) { player, _ in player.play() }
         on(all.pauseCommand) { player, _ in player.pause() }
+        on(all.stopCommand) { player, _ in player.pause() }
         on(all.togglePlayPauseCommand) { player, _ in if player.now?.isOn == true { player.pause() } else { player.play() } }
         all.skipBackwardCommand.preferredIntervals = [10]
         all.skipForwardCommand.preferredIntervals = [10]
