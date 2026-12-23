@@ -68,7 +68,7 @@ jobs:
             xcrun simctl launch "$DEVICE" app.printjet.ios -PJScreen "$1"
             # The passport screens load a photo and scroll first; give them longer. The Live
             # Activity screens measure and scale their drawing once laid out.
-            case "$1" in passport-*) sleep 12 ;; web-preview|tool-checks) sleep 25 ;; word-*|defaults-word) sleep 15 ;; live-activity*|docscan*|viewer*) sleep 8 ;; *) sleep 6 ;; esac
+            case "$1" in passport-*) sleep 12 ;; web-preview) sleep 25 ;; tool-checks) sleep 45 ;; word-*|defaults-word) sleep 15 ;; live-activity*|docscan*|viewer*) sleep 8 ;; *) sleep 6 ;; esac
             xcrun simctl io "$DEVICE" screenshot "shots/$2.png"
           }
           xcrun simctl ui "$DEVICE" appearance light

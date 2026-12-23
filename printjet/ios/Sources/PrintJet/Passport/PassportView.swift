@@ -828,8 +828,9 @@ struct ShareSheet: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
 
-/// The camera, front-facing, for taking the photo in the app.
+/// The iPhone's own camera for one photo, in the app.
 struct CameraPicker: UIViewControllerRepresentable {
+    var front = true
     var onPhoto: (UIImage) -> Void
     @Environment(\.dismiss) private var dismiss
 
@@ -838,7 +839,7 @@ struct CameraPicker: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> UIImagePickerController {
         let picker = UIImagePickerController()
         picker.sourceType = .camera
-        if UIImagePickerController.isCameraDeviceAvailable(.front) { picker.cameraDevice = .front }
+        if front, UIImagePickerController.isCameraDeviceAvailable(.front) { picker.cameraDevice = .front }
         picker.delegate = context.coordinator
         return picker
     }

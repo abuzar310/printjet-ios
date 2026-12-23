@@ -2,9 +2,9 @@ import PhotosUI
 import SwiftUI
 import VisionKit
 
-/// Where a tool's document can come from.
+/// Where a tool's document can come from. [camera] finds the page and straightens it; [photo] takes a photo as it is.
 enum PickSource: Identifiable {
-    case library, files, photos, camera
+    case library, files, photos, camera, photo
     var id: Self { self }
 }
 
@@ -53,13 +53,8 @@ private struct FilePicking: ViewModifier {
                 photos = []
                 open { try await ToolImport.photos(items) }
             }
-            .fullScreenCover(isPresented: shows(.camera)) {
-                CameraPick(pdf: !kinds.contains(.picture)) { files in
-                    source = nil
-                    if !files.isEmpty { onPick(files) }
-                }
-                .ignoresSafeArea()
-            }
+            .fullScreenCover(isPresented: shows(.camera)) { camera(plain: false) }
+            .fullScreenCover(isPresented: shows(.photo)) { camera(plain: true) }
             .overlay {
                 if opening { ProgressView().controlSize(.large).padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous)) }
             }
@@ -68,6 +63,15 @@ private struct FilePicking: ViewModifier {
             } message: {
                 Text(problem ?? "")
             }
+    }
+
+    private func camera(plain: Bool) -> some View {
+        CameraPick(plain: plain, pdf: !kinds.contains(.picture)) { files in
+            source = nil
+            guard let files else { return problem = "The picture couldn't be saved. The iPhone may be full." }
+            if !files.isEmpty { onPick(files) }
+        }
+        .ignoresSafeArea()
     }
 
     private func open(_ load: @escaping () async throws -> [ToolFile]) {
@@ -81,11 +85,12 @@ private struct FilePicking: ViewModifier {
     }
 }
 
-/// The document camera for a tool: its pages as pictures, or as one PDF where the tool takes no pictures.
+/// The camera for a tool: pages as pictures, or as one PDF where the tool takes no pictures; [plain]: one photo as it is.
 private struct CameraPick: View {
+    var plain: Bool
     var pdf: Bool
-    /// Empty when nothing was taken.
-    var onDone: ([ToolFile]) -> Void
+    /// Empty when nothing was taken, nil when it couldn't be saved.
+    var onDone: ([ToolFile]?) -> Void
     @State private var allowed: Bool?
     @State private var working = false
 
@@ -94,15 +99,10 @@ private struct CameraPick: View {
             Color.black
             if working {
                 ProgressView().controlSize(.large).tint(.white)
+            } else if allowed == true, plain {
+                CameraPicker(front: false) { photo in keep { Self.file(photo) } }
             } else if allowed == true {
-                DocScanCamera(onScan: { scan in
-                    working = true
-                    let pdf = pdf
-                    Task {
-                        let made = await Task.detached(priority: .userInitiated) { Self.files(scan, pdf: pdf) }.value
-                        onDone(made)
-                    }
-                }, onCancel: { onDone([]) })
+                DocScanCamera(onScan: { [pdf] scan in keep { Self.files(scan, pdf: pdf) } }, onCancel: { onDone([]) })
             } else if allowed == false {
                 EmptyStateView(symbol: "camera", title: "Camera is off for PrintJet", message: "Turn on Camera for PrintJet in Settings to take pictures of documents.") {
                     HStack(spacing: 12) {
@@ -116,13 +116,26 @@ private struct CameraPick: View {
         .task { allowed = ScanSession.cameraAvailable ? await DocScanCamera.requestAccess() : false }
     }
 
-    nonisolated private static func files(_ scan: VNDocumentCameraScan, pdf: Bool) -> [ToolFile] {
+    private func keep(_ make: @escaping @Sendable () -> [ToolFile]?) {
+        working = true
+        Task { onDone(await Task.detached(priority: .userInitiated) { make() }.value) }
+    }
+
+    /// As large as it was taken: for counting and measuring every pixel helps.
+    nonisolated private static func file(_ photo: UIImage) -> [ToolFile]? {
+        let to = ToolFolder.new().appendingPathComponent("Photo.jpg")
+        guard let data = photo.jpegData(compressionQuality: 0.92), (try? data.write(to: to)) != nil else { return nil }
+        return [ToolFile(url: to, name: "Photo", kind: .picture)]
+    }
+
+    nonisolated private static func files(_ scan: VNDocumentCameraScan, pdf: Bool) -> [ToolFile]? {
         let dir = ToolFolder.new()
         let pages = (0..<scan.pageCount).compactMap { i in autoreleasepool { ScanImaging.store(scan.imageOfPage(at: i), in: dir) } }
+        guard pages.count == scan.pageCount else { return nil }
         guard pdf else { return pages.enumerated().map { ToolFile(url: $1, name: pages.count == 1 ? "Photo" : "Photo \($0 + 1)", kind: .picture) } }
         let to = dir.appendingPathComponent("Scanned document.pdf")
         let data = ScanImaging.pdf(pages.map { DocScanPage(url: $0) }, filter: .original, paper: Paper.localDefault.size)
-        guard (try? data.write(to: to)) != nil else { return [] }
+        guard (try? data.write(to: to)) != nil else { return nil }
         return [ToolFile(url: to)]
     }
 }
@@ -242,6 +255,8 @@ struct ToolStartView: View {
     var many = false
     /// Others than the tool's own, such as only pictures.
     var kinds: Set<DocKind>?
+    /// What its camera button opens: the one for documents, or [.photo].
+    var camera = PickSource.camera
     var onPick: ([ToolFile]) -> Void
     @ObservedObject private var library = Library.shared
     @State private var source: PickSource?
@@ -259,7 +274,7 @@ struct ToolStartView: View {
     private var ways: [Way] {
         var out = [Way(source: .library, symbol: "folder", title: "My files"), Way(source: .files, symbol: "doc", title: "Files app")]
         if takes.contains(.picture) { out.append(Way(source: .photos, symbol: "photo.on.rectangle", title: "Photos")) }
-        if takes.contains(.picture) || takes.contains(.pdf) { out.append(Way(source: .camera, symbol: "camera", title: "Camera")) }
+        if takes.contains(.picture) || takes.contains(.pdf) { out.append(Way(source: camera, symbol: "camera", title: "Camera")) }
         return out
     }
 

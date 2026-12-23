@@ -62,6 +62,14 @@ struct SettingsView: View {
         return "\(info?["CFBundleShortVersionString"] as? String ?? "?") (build \(info?["CFBundleVersion"] as? String ?? "?"))"
     }
 
+    /// What leaves the iPhone, in this copy. The tools with AI are taken from the list of tools, so none can be forgotten.
+    private static var privacyNote: String {
+        let ai = Tool.allCases.filter { $0.usesAI && $0.isHere }.map(\.title).formatted(.list(type: .and).locale(Locale(identifier: "en_GB")))
+        return (Claude.isAvailable
+            ? "PrintJet talks only to printers on your network, to web pages you open in it and, for its AI, to Anthropic. The AI is in \(ai), and wherever a button or switch says AI. What you use it on is sent to Anthropic, which may keep it for 30 days."
+            : "PrintJet talks only to printers on your network and to web pages you open in it.") + " No accounts, ads or tracking."
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -88,7 +96,7 @@ struct SettingsView: View {
                 } header: {
                     Text("App")
                 } footer: {
-                    Text("PrintJet talks only to printers on your network. No accounts, ads or tracking. New versions arrive in SideStore. With a free Apple ID, refresh PrintJet there every 7 days.")
+                    Text(Self.privacyNote + " " + (Claude.isAvailable ? "This copy is only for you: a new version comes as a file." : "New versions arrive in SideStore.") + " With a free Apple ID, refresh PrintJet in SideStore every 7 days.")
                 }
             }
             .listStyle(.insetGrouped)

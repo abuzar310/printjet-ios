@@ -66,6 +66,12 @@ enum ToolChecks {
         ("text in a picture is read", seen),
         ("Word, RTF and web files are read", office),
         ("My files keeps, replaces and bins", library),
+        ("the fonts for pages are in the app", fonts),
+        ("writing on a page stays text", writing),
+        ("PrintJet's own pages are laid out", laidOut),
+        ("a photographed sheet becomes straight", straight),
+        ("a sheet is found in a photo", found),
+        ("signatures are kept and deleted", signatures),
     ]
 
     // MARK: - Made-up things
@@ -386,5 +392,115 @@ enum ToolChecks {
         try need(new.pages == 2 && new.name == "Contract", "replaced: \(new.pages) pages, “\(new.name)”")
         let again = LibraryStore(dir: folder, pagesIn: Library.pages)
         try need(again.tree.docs.count == 1 && again.tree.docs[0].pages == 2, "read again: \(again.tree.docs.count)")
+    }
+
+    // MARK: - What the tools share
+
+    private static func fonts() throws {
+        for face in PageFont.allCases {
+            for (bold, italic) in [(false, false), (true, false), (false, true), (true, true)] {
+                let font = face.font(20, bold: bold, italic: italic), signs = Set(font.fontDescriptor.symbolicTraits.contains(.traitBold) ? ["bold"] : []).union(font.fontDescriptor.symbolicTraits.contains(.traitItalic) ? ["italic"] : [])
+                try need(!font.fontName.hasPrefix(".") && !font.fontName.contains("SFUI") && font.pointSize == 20, "\(face.title): \(font.fontName), \(font.pointSize)")
+                if !face.isHandwriting { try need(signs == Set((bold ? ["bold"] : []) + (italic ? ["italic"] : [])), "\(font.fontName): \(signs.joined(separator: " ")), wanted bold \(bold), italic \(italic)") }
+            }
+        }
+    }
+
+    private static func writing() throws {
+        for turn in [0, 90] {
+            let new = try PdfBinder.bind([PdfRaw(sample())], [PagePlan(page: 0, turn: turn)], .first), n = new.pages()[0].number, file = fresh(), shown = new.place(new[n].dict).shown
+            for (i, face) in PageFont.allCases.enumerated() {
+                let page = try PdfCanvas.page(shown) { _ in
+                    NSAttributedString(string: "Łódź zulu\(i)", attributes: [.font: face.font(18), .foregroundColor: UIColor.red]).draw(at: CGPoint(x: 40, y: 300 + i * 25))
+                }
+                try new.draw(new.drawing(of: page), over: n)
+            }
+            try PdfFile.write(new, to: file)
+            let doc = try PdfFile.open(file), text = doc.page(at: 0)?.string ?? ""
+            let missing = PageFont.allCases.indices.filter { !text.contains("zulu\($0)") }.map { PageFont.allCases[$0].title }
+            try need(missing.isEmpty && text.contains("Łódź") && text.contains("alpha"), "turned \(turn), not as text: \(missing.joined(separator: ", ")); “\(text.suffix(60))”")
+            let at = try Look(image(doc)).middle(red).split(separator: " ").compactMap { Double($0.replacingOccurrences(of: ",", with: "")) }
+            try need(at.count == 3 && abs(at[1] - 412 / shown.height) < 0.03 && at[0] < 0.3, "turned \(turn), at \(at)")
+        }
+    }
+
+    private static func laidOut() async throws {
+        let file = fresh(), paper = CGSize(width: 595, height: 842)
+        let rows = (1...80).map { "<tr><td>Row \($0)</td><td>\($0 * 3)</td></tr>" }.joined()
+        let body = "<div style=\"background:#00a000;height:3cm\"></div><p>Some alpha words</p><table>\(rows)</table><h1 style=\"break-before:page\">Some bravo words</h1><p dir=\"rtl\">یہ اردو ہے</p><script>document.body.innerHTML = 'charlie'</script>"
+        try await HtmlPdf.write(body, to: file, paper: paper)
+        let doc = try PdfFile.open(file), last = doc.pageCount - 1
+        try need((3...5).contains(doc.pageCount) && words(doc, 0) == "alpha" && words(doc, last) == "bravo", "\(doc.pageCount) pages, \(words(doc, 0)), \(words(doc, last))")
+        let size = doc.page(at: 0)?.bounds(for: .mediaBox).size ?? .zero, all = (0..<last).compactMap { doc.page(at: $0)?.string }.joined()
+        try need(abs(size.width - 595) < 1 && abs(size.height - 842) < 1, "paper \(size)")
+        let lost = (1...80).filter { !all.contains("Row \($0)") }
+        try need(lost.isEmpty, "rows lost: \(lost)")
+        // 2 cm of white around it, and the colour behind the words is printed.
+        let look = try Look(image(doc)), edge = look.at(0.04, 0.1), inside = look.at(0.5, 0.1)
+        try need(near(edge, [255, 255, 255]) && near(inside, [0, 160, 0], 50), "edge \(edge), inside \(inside)")
+    }
+
+    /// A table, 1200 by 900, with a sheet on it that lies askew; its corners are red, green, blue and black.
+    private static func photo(_ corners: Corners) throws -> CGImage {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 1200, height: 900), format: format).image { page in
+            UIColor(red: 0.3, green: 0.2, blue: 0.15, alpha: 1).setFill()
+            page.fill(CGRect(x: 0, y: 0, width: 1200, height: 900))
+            let sheet = UIBezierPath()
+            for (i, p) in corners.all.enumerated() { if i == 0 { sheet.move(to: p) } else { sheet.addLine(to: p) } }
+            sheet.close()
+            UIColor.white.setFill()
+            sheet.fill()
+            let middle = CGPoint(x: corners.all.map(\.x).reduce(0, +) / 4, y: corners.all.map(\.y).reduce(0, +) / 4)
+            for (p, colour) in zip(corners.all, [UIColor.red, .green, .blue, .black]) {
+                colour.setFill()
+                UIBezierPath(ovalIn: CGRect(x: p.x + (middle.x - p.x) * 0.2 - 25, y: p.y + (middle.y - p.y) * 0.2 - 25, width: 50, height: 50)).fill()
+            }
+        }
+        guard let photo = image.cgImage else { throw Wrong(what: "no photo") }
+        return photo
+    }
+
+    private static let askew = Corners([CGPoint(x: 320, y: 110), CGPoint(x: 850, y: 160), CGPoint(x: 930, y: 800), CGPoint(x: 250, y: 760)])
+
+    private static func straight() throws {
+        for size in [nil, CGSize(width: 300, height: 400)] {
+            guard let flat = try photo(askew).straightened(askew, size: size) else { throw Wrong(what: "no picture") }
+            let wanted = size ?? askew.size
+            try need(abs(CGFloat(flat.width) - wanted.width) <= 1 && abs(CGFloat(flat.height) - wanted.height) <= 1, "\(flat.width)x\(flat.height), wanted \(wanted)")
+            let look = try Look(UIImage(cgImage: flat))
+            // Where the marks are, seen straight from above, was worked out by hand.
+            let at = [(0.108, 0.123), (0.886, 0.126), (0.906, 0.919), (0.088, 0.922)].map { look.at($0, $1) }, middle = look.at(0.5, 0.5), edge = look.at(0.01, 0.5)
+            let right = zip(at, [[255, 0, 0], [0, 255, 0], [0, 0, 255], [0, 0, 0]]).allSatisfy { near($0, $1, 60) }
+            try need(right && near(middle, [255, 255, 255]) && near(edge, [255, 255, 255]), "marks \(at), middle \(middle), edge \(edge)")
+        }
+    }
+
+    private static func found() throws {
+        guard let seen = try PaperFinder.find(photo(askew)) else { throw Wrong(what: "nothing found") }
+        let far = zip(seen.all, askew.all).map { Int($0.far($1)) }
+        try need(far.allSatisfy { $0 < 30 }, "\(far) pixels away")
+    }
+
+    private static func signatures() throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let ink = UIGraphicsImageRenderer(size: CGSize(width: 300, height: 100), format: format).image { page in
+            UIColor.black.setFill()
+            page.fill(CGRect(x: 100, y: 40, width: 100, height: 20))
+        }
+        guard let image = ink.cgImage else { throw Wrong(what: "no ink") }
+        let before = SignatureStore.list(), new = try SignatureStore.save(image, Argb(0xFF0000FF))
+        try need(SignatureStore.list() == [new] + before, "not first on the list")
+        let look = try Look(new.picture()), at = look.at(0.5, 0.5), beside = look.at(0.1, 0.5)
+        try need(near(at, [0, 0, 255]) && near(beside, [255, 255, 255]) && new.width == 300, "ink \(at), beside \(beside)")
+        try SignatureStore.delete(new)
+        try need(SignatureStore.list() == before, "still on the list")
+        SignatureStore.back(new)
+        try need(SignatureStore.list() == [new] + before, "doesn't come back")
+        try SignatureStore.delete(new)
+        SignatureStore.cleanUp()
+        try need(SignatureStore.list() == before && !FileManager.default.fileExists(atPath: new.file.path(percentEncoded: false)), "stays")
     }
 }
