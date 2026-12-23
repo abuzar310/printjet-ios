@@ -44,7 +44,7 @@ enum ToolChecks {
     private static func need(_ right: Bool, _ otherwise: @autoclosure () -> String) throws { if !right { throw Wrong(what: otherwise()) } }
 
     static func run(_ tell: (Line) -> Void) async {
-        for (name, check) in checks + SignatureChecks.all {
+        for (name, check) in checks + SignatureChecks.all + SpeakTrials.all {
             var problem: String?
             do { try await check() } catch let wrong as Wrong { problem = wrong.what } catch { problem = "\(error)" }
             tell(Line(name: name, problem: problem))

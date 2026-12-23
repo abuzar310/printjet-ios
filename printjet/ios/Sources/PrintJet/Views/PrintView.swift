@@ -91,7 +91,7 @@ struct PrintView: View {
             if case .success(let url) = result { state.append(PrintDocument.file(at: url)) }
         }
         .sheet(isPresented: $scanning) {
-            NavigationStack { DocScanView(mode: .append, paper: state.options.paper) }
+            NavigationStack { DocScanView(mode: .append) }
                 .environmentObject(state)
         }
     }

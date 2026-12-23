@@ -190,6 +190,17 @@ func pdfChecks() {
     same("paper lies with the page", ScanPlan.paper(.a5, shape: CGSize(width: 20, height: 10), usual: .zero), CGSize(width: 595, height: 420))
     same("its own shape", ScanPlan.paper(.original, shape: CGSize(width: 100, height: 200), usual: .zero), CGSize(width: 421, height: 842))
 
+    // A made-up JPEG: JFIF, a note with a place, a table, a comment, Adobe's, the picture.
+    func part(_ mark: UInt8, _ body: String) -> Data { Data([0xFF, mark, 0, UInt8(body.utf8.count + 2)]) + Data(body.utf8) }
+    let rest = Data([0xFF, 0xDA, 0, 3, 9, 0xFF, 0xE1, 0, 2, 0xFF, 0xD9])
+    let jpeg = Data([0xFF, 0xD8]) + part(0xE0, "JFIF") + part(0xE1, "Exif: a place") + part(0xDB, "table") + part(0xFE, "me") + part(0xEE, "Adobe") + rest
+    let clean = Data([0xFF, 0xD8]) + part(0xE0, "JFIF") + part(0xDB, "table") + part(0xEE, "Adobe") + rest
+    same("no notes in it", ScanPlan.withoutNotes(jpeg), clean)
+    same("nor in a part of a file", ScanPlan.withoutNotes((Data([1, 2, 3]) + jpeg)[3...]), clean)
+    same("without notes as it is", ScanPlan.withoutNotes(clean), clean)
+    same("cut off: as it is", ScanPlan.withoutNotes(jpeg.prefix(20)), jpeg.prefix(20))
+    same("something else", ScanPlan.withoutNotes(Data("hello".utf8)), Data("hello".utf8))
+
     // Four turns of a picture of 2 x 3 dots, and one fitted, with text.
     let grey = PdfPicture(data: Data([0, 50, 100, 150, 200, 250]), isJpeg: false, width: 2, height: 3, parts: 1)
     let out = ScanPdf(), a4 = CGSize(width: 595, height: 842)

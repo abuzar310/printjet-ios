@@ -57,6 +57,10 @@ struct Keeping {
     var lost: String?
     /// What My files keeps beside that document still fits the new file, as its pages look the same: it stays.
     var keepsBeside = false
+    /// What goes beside the one new document in My files; asked once it is made.
+    var side: @MainActor () -> URL? = { nil }
+    /// Which page of the document it replaces each new page is (LibraryStore.replace); asked once it is made.
+    var pages: @MainActor () -> [Int?]? = { nil }
     /// Notes something about the new documents, such as that they are signed.
     var set: (inout Doc) -> Void = { _ in }
 }
@@ -81,6 +85,8 @@ struct ToolFrame<Content: View>: View {
     var detail: String?
     var canPrint = true
     var first: ToolStep?
+    /// Prints in a way of its own, in place of what `make` makes.
+    var prints: (@MainActor () async throws -> Void)?
     /// "Merging files", while it is made.
     var doing: String
     /// Writes the new files into a folder of their own, under the names they shall have.
@@ -159,7 +165,7 @@ struct ToolFrame<Content: View>: View {
             .secondaryActionStyle()
             .accessibilityLabel("Share")
         if canPrint {
-            Button { start { if let file = $0.first { WebText.shared.handle(file, state: state) } } } label: { Image(systemName: "printer").frame(minHeight: 24) }
+            Button { if let prints { job.run(doing, prints) } else { start { if let file = $0.first { WebText.shared.handle(file, state: state) } } } } label: { Image(systemName: "printer").frame(minHeight: 24) }
                 .secondaryActionStyle()
                 .accessibilityLabel("Print")
         }
@@ -189,7 +195,7 @@ struct ToolFrame<Content: View>: View {
         let library = Library.shared
         let near = keeping.from.contains { library[$0.id].map { !library.tree.isBinned($0) } == true }
         let folder = near ? try library.place(for: .converted, from: keeping.from) : try keeping.kind.flatMap { try library.place(for: $0) }
-        let docs = try library.change { try $0.add(files.map { NewDoc($0, take: true) }, to: folder, from: keeping.from, set: keeping.set) }
+        let docs = try library.change { try $0.add(files.map { NewDoc($0, side: files.count == 1 ? keeping.side() : nil, take: true) }, to: folder, from: keeping.from, set: keeping.set) }
         job.saved = true
         onKept(docs)
         if docs.count == 1 { nav.replace(with: .doc(docs[0].id)) } else { withAnimation { made = docs } }
@@ -199,7 +205,7 @@ struct ToolFrame<Content: View>: View {
         guard let doc = keeping.replaces else { return }
         start { files in
             guard let file = files.first else { return }
-            let new = try Library.shared.change { try $0.replace(doc.id, with: file, side: keeping.keepsBeside ? $0.side(of: doc) : nil, set: keeping.set) }
+            let new = try Library.shared.change { try $0.replace(doc.id, with: file, side: keeping.keepsBeside ? $0.side(of: doc) : keeping.side(), pages: keeping.pages(), set: keeping.set) }
             guard let new else { throw LibraryError("This document is gone. Save it as a new one.") }
             // My files has its own copy.
             try? FileManager.default.removeItem(at: file)

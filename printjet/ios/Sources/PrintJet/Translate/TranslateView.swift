@@ -465,8 +465,7 @@ private struct TranslateResult: View {
 
     private func again() {
         guard let to = desk.language else { return }
-        // As it was read before, whatever was set in the list meanwhile.
-        model.desk?.chooseLanguage()
+        model.desk?.asBefore()
         model.translate(to)
     }
 

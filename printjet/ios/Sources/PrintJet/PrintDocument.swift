@@ -340,7 +340,7 @@ final class PrintDocument {
             let rect: CGRect
             switch options.scaling {
             // An ID card keeps its size to the millimetre, whatever the printer's margins.
-            case .fit where options.layout == .single && isRealSize(p.item) && IdLayout.prints(content, in: area.size):
+            case .fit where options.layout == .single && isRealSize(p.item) && RealSize.prints(content, in: area.size):
                 rect = CGRect(x: area.midX - content.width / 2, y: area.midY - content.height / 2, width: content.width, height: content.height)
             case .stretch:
                 rect = area
@@ -358,16 +358,16 @@ final class PrintDocument {
             cg.restoreGState()
         }
 
-        /// Whether page [index] is from a PDF that says it has to be printed at its own size (Cards/IdPdf.swift).
+        /// Whether page [index] is from a PDF that says it has to be printed at its own size (RealSize.swift).
         private func isRealSize(_ index: Int) -> Bool {
             guard pages.indices.contains(index), case .pdf(let page, _, _) = pages[index] else { return false }
             PrintDocument.pdfLock.lock()
             defer { PrintDocument.pdfLock.unlock() }
             guard let document = page.document, let catalog = document.catalog else { return false }
             var on: CGPDFBoolean = 0, count: CGPDFInteger = 0
-            guard CGPDFDictionaryGetBoolean(catalog, IdPdf.mark, &on), on != 0 else { return false }
+            guard CGPDFDictionaryGetBoolean(catalog, RealSize.mark, &on), on != 0 else { return false }
             // PrintJet for Android doesn't say how many.
-            return !CGPDFDictionaryGetInteger(catalog, IdPdf.pages, &count) || count == document.numberOfPages
+            return !CGPDFDictionaryGetInteger(catalog, RealSize.pages, &count) || count == document.numberOfPages
         }
 
         /// Draws page [index] filling [rect], turned 90° when [rotate].

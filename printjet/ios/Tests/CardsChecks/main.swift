@@ -55,12 +55,12 @@ do {
 
     // On a sheet of A4, with the printer's margins off.
     let sheet = CGSize(width: 595 - 28, height: 842 - 28)
-    check("an A4 page with a card is printed at its size", IdLayout.prints(CGSize(width: 595, height: 842), in: sheet))
-    check("a Legal page too", IdLayout.prints(CGSize(width: 612, height: 1009), in: sheet))
-    check("and on a sheet lying", IdLayout.prints(CGSize(width: 842, height: 595), in: CGSize(width: 814, height: 567)))
-    check("a card alone on photo paper", IdLayout.prints(CGSize(width: 240, height: 150), in: CGSize(width: 260, height: 400)))
-    check("an A3 page isn't cut off", !IdLayout.prints(CGSize(width: 842, height: 1191), in: sheet))
-    check("an A4 page on photo paper is made to fit", !IdLayout.prints(CGSize(width: 595, height: 842), in: CGSize(width: 260, height: 400)))
+    check("an A4 page with a card is printed at its size", RealSize.prints(CGSize(width: 595, height: 842), in: sheet))
+    check("a Legal page too", RealSize.prints(CGSize(width: 612, height: 1009), in: sheet))
+    check("and on a sheet lying", RealSize.prints(CGSize(width: 842, height: 595), in: CGSize(width: 814, height: 567)))
+    check("a card alone on photo paper", RealSize.prints(CGSize(width: 240, height: 150), in: CGSize(width: 260, height: 400)))
+    check("an A3 page isn't cut off", !RealSize.prints(CGSize(width: 842, height: 1191), in: sheet))
+    check("an A4 page on photo paper is made to fit", !RealSize.prints(CGSize(width: 595, height: 842), in: CGSize(width: 260, height: 400)))
 
     let tight = IdLayout(.passport, .letter, wide: [false, false]).places
     near("what doesn't fit gets smaller", tight[0].height, 11 * 0.92 / 2)

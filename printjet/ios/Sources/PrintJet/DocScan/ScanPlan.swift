@@ -73,6 +73,29 @@ enum ScanPlan {
         let paper = size?.points ?? usual, long = max(paper.width, paper.height), short = min(paper.width, paper.height)
         return shape.width > shape.height ? CGSize(width: long, height: short) : CGSize(width: short, height: long)
     }
+
+    /// A JPEG without what its camera wrote into it: a document that is sent to somebody shouldn't tell
+    /// where the photo was taken. Only what is needed to draw it stays.
+    static func withoutNotes(_ jpeg: Data) -> Data {
+        let d = jpeg.startIndex
+        guard jpeg.count > 4, jpeg[d] == 0xFF, jpeg[d + 1] == 0xD8 else { return jpeg }
+        var out = Data([0xFF, 0xD8]), at = 2, cut = false
+        while at + 4 <= jpeg.count, jpeg[d + at] == 0xFF {
+            let mark = jpeg[d + at + 1]
+            if mark == 0xFF { at += 1; continue }
+            // The picture itself begins.
+            if mark == 0xDA {
+                out.append(jpeg[(d + at)...])
+                return cut ? out : jpeg
+            }
+            let end = at + 2 + (Int(jpeg[d + at + 2]) << 8 | Int(jpeg[d + at + 3]))
+            guard mark >= 0xC0, mark != 0xD9, end > at + 3, end <= jpeg.count else { return jpeg }
+            // Kept: JFIF, and Adobe's, which says how the colours are written.
+            if (0xE1...0xEF).contains(mark) && mark != 0xEE || mark == 0xFE { cut = true } else { out.append(jpeg[(d + at)..<(d + end)]) }
+            at = end
+        }
+        return jpeg
+    }
 }
 
 /// Writes scanned pages as a PDF: a picture on each, and what stands on it unseen, to be searched.

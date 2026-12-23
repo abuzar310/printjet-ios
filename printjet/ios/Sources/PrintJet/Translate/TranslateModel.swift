@@ -511,7 +511,7 @@ final class TranslateModel: ObservableObject {
 
     private func writeDraft() {
         guard let desk, let dir, !isSecret else { return }
-        let time = ListenTime("Translate"), file = dir.appendingPathComponent(Self.draft)
+        let time = BackgroundTime("Translate"), file = dir.appendingPathComponent(Self.draft)
         disk.async {
             // Without it only the next start would miss something.
             try? JSONEncoder().encode(desk).write(to: file, options: .atomic)
@@ -546,7 +546,7 @@ final class TranslateModel: ObservableObject {
         message = nil
         // It can take minutes, and a sleeping iPhone soon loses its connection.
         UIApplication.shared.isIdleTimerDisabled = what != nil
-        let mine = run, time = ListenTime("Translate")
+        let mine = run, time = BackgroundTime("Translate")
         job = Task {
             var problem: String?
             do { try await block() } catch is CancellationError {} catch { problem = ToolJob.sentence(error) }

@@ -87,7 +87,7 @@ struct ToolScreen: View {
 
     var body: some View {
         switch start.tool {
-        case .docScan: DocScanView(paper: state.options.paper) { nav.replace(with: .doc($0.id)) }
+        case .docScan: DocScanView(start: start)
         case .scan: ScanView(mode: .scan)
         case .copy: ScanView(mode: .copy)
         case .ask: AskView(start: start)

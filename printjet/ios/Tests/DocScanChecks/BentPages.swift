@@ -276,7 +276,7 @@ func bentOtherChecks() {
     let half = ScanFlatten.find(book.picture.smaller(2), corners: book.corners.scaled(0.5), scale: 2)
     if let flat, let half {
         check("a copy: \(flat.width) x \(flat.height), \(half.width) x \(half.height)", abs(flat.width - half.width) < flat.width * 3 / 100 && abs(flat.height - half.height) < flat.height * 3 / 100)
-        check("a copy bends as the picture", book.measure(half).bent < 0.004)
+        check("a copy bends as the picture", book.measure(half).bent < 0.003)
         let page = book.picture.flattened(flat, flat.width, flat.height)
         same("the flattened page", [page.width, page.height], [flat.width, flat.height])
         check("a flattened page is flat when looked at again", ScanFlatten.find(page) == nil)

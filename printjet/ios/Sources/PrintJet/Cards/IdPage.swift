@@ -52,16 +52,6 @@ struct IdLayout: Equatable {
     init(width: Double, height: Double, places: [CGRect]) { (self.width, self.height, self.places) = (width, height, places) }
 
     /**
-     Whether a page that says it is to be printed at its real size can be, on the part of a sheet that is
-     [cell]: it fits, or it is one of the large papers, up to Legal, and only its white edge doesn't. All in points.
-     */
-    static func prints(_ page: CGSize, in cell: CGSize) -> Bool {
-        let short = min(cell.width, cell.height), long = max(cell.width, cell.height)
-        if page.width <= cell.width && page.height <= cell.height { return true }
-        return short >= 540 && long >= 740 && min(page.width, page.height) <= 613 && max(page.width, page.height) <= 1009
-    }
-
-    /**
      Where the sides go: at real size, or smaller if they wouldn't fit, never larger. One is in the
      middle of the page; of two, the first is above the middle and the second below it. [wide] tells for
      each side whether its photo is wider than high: it lies on the page as it was photographed.

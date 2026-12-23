@@ -11,7 +11,7 @@ s=Sources/PrintJet
 rm -rf "$out-files"
 mkdir -p "$made"
 python3 Tests/CardsChecks/read.py pictures "$made"
-swiftc -swift-version 5 -o "$out" $s/Cards/IdPage.swift $s/Cards/IdDesk.swift $s/Cards/IdPdf.swift $s/Tools/Corners.swift $s/Tools/Argb.swift \
+swiftc -swift-version 5 -o "$out" $s/RealSize.swift $s/Cards/IdPage.swift $s/Cards/IdDesk.swift $s/Cards/IdPdf.swift $s/Tools/Corners.swift $s/Tools/Argb.swift \
   $s/Text/PlainText.swift $s/Text/TextPage.swift $s/Text/TextTable.swift $s/Text/TextBidi.swift $s/Text/TextUnseen.swift \
   $s/Pdf/PdfRules.swift $s/Pdf/PdfRaw.swift $s/Pdf/PdfPlace.swift $s/Pdf/PdfBinder.swift $s/Pdf/PdfStamps.swift $s/Pdf/PdfPictures.swift $s/Files/Doc.swift $s/Files/LibraryStore.swift $s/Files/DocNames.swift \
   Tests/WordChecks/Inflate.swift Tests/PdfChecks/Deflate.swift Tests/CardsChecks/main.swift

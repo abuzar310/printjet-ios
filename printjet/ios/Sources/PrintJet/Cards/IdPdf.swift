@@ -5,10 +5,6 @@ import Foundation
  the printer's margins: once for other apps, and once for PrintJet, in the same words as PrintJet for Android.
  */
 enum IdPdf {
-    static let mark = "PrintJetRealSize"
-    /// How many pages the mark is for: merged with other files, the first one's marks stay, but not all pages are cards any more.
-    static let pages = "PrintJetRealSizePages"
-
     /// One side on its page: the cut-out card as a JPEG file's bytes, and the text read on it, its places as parts of the card.
     struct Placed {
         var jpeg: Data
@@ -43,7 +39,7 @@ enum IdPdf {
         }
         pdf[tree] = PdfEntry(object: .dict(["Type": .name("Pages"), "Kids": .array(kids), "Count": .int(kids.count)]))
         pdf.trailer["Root"] = .ref(pdf.add(PdfEntry(object: .dict([
-            "Type": .name("Catalog"), "Pages": .ref(tree), "ViewerPreferences": .dict(["PrintScaling": .name("None")]), mark: .bool(true), Self.pages: .int(layouts.count),
+            "Type": .name("Catalog"), "Pages": .ref(tree), "ViewerPreferences": .dict(["PrintScaling": .name("None")]), RealSize.mark: .bool(true), RealSize.pages: .int(layouts.count),
         ]))))
         try TextUnseen.write(texts, in: pdf, step: step)
         return pdf
