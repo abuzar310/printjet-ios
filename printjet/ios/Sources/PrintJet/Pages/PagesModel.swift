@@ -52,6 +52,8 @@ final class PagesModel: ObservableObject {
     @Published private(set) var isGone = false
     @Published private(set) var hintSeen = UserDefaults.standard.bool(forKey: "pagesHint")
 
+    /// The tool was closed: what still waits for its turn isn't begun any more.
+    var isLeft = false
     private let folder = ToolFolder.new()
     private var taken: Set<UUID> = []
     private var lastId = 0
@@ -104,7 +106,7 @@ final class PagesModel: ObservableObject {
     private func next(_ what: String, _ work: @escaping @MainActor () async throws -> Void) {
         Task {
             while job.isBusy { try? await Task.sleep(for: .milliseconds(100)) }
-            job.run(what, work)
+            if !isLeft { job.run(what, work) }
         }
     }
 

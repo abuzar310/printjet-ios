@@ -27,6 +27,7 @@ struct ConvertView: View {
             if let now = conversions.now, now.progress != nil { ConvertProgress(now: now) }
         }
         .animation(.default, value: conversions.isRunning)
+        .animation(.default, value: model.result)
         .overlay {
             if model.opening { ProgressView().controlSize(.large).padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous)) }
         }

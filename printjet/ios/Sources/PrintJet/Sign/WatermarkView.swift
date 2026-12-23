@@ -34,6 +34,8 @@ struct WatermarkView: View {
         .task {
             files.add(start.files)
             start.files = []
+            // Coming back from a page on top of this one must not undo what was set.
+            guard look == WatermarkLook() else { return }
             if var before = WatermarkLook(note: last) {
                 (before.text, before.pages) = ("", nil)
                 look = before
@@ -73,12 +75,16 @@ struct WatermarkView: View {
         .navigationBarTitleDisplayMode(.inline)
         .asksBeforeLeaving(!look.words.isEmpty && !job.saved)
         .onChange(of: look) { job.saved = false }
+        .onChange(of: file.id) { (page, look.pages, shown, sizes) = (0, nil, nil, []) }
         .task(id: file.id) {
-            (page, look.pages, shown, sizes) = (0, nil, nil, [])
             sizes = await PageDrawing.shared.sizes(file.doc)
             isSigned = await PdfFile.isSigned(file.doc)
         }
-        .task(id: "\(file.id) \(page)") { if let picture = await PageDrawing.shared.picture(file.doc, page, edge: 1200) { shown = Shown(page: page, picture: picture) } }
+        .task(id: "\(file.id) \(page)") {
+            let picture = await PageDrawing.shared.picture(file.doc, page, edge: 1200)
+            // One that can't be drawn is an empty one.
+            if !Task.isCancelled { shown = Shown(page: page, picture: picture ?? UIImage()) }
+        }
         .task(id: look.letters) {
             let look = look
             let new = try? await aside { look.tile() }
@@ -91,7 +97,7 @@ struct WatermarkView: View {
     private var preview: some View {
         ZStack {
             if let shown, shown.page == page, sizes.indices.contains(page) {
-                Image(uiImage: shown.picture).resizable().scaledToFit()
+                Image(uiImage: shown.picture).resizable().aspectRatio(sizes[page], contentMode: .fit)
                     .overlay { if let tile, look.isOn(page) { Canvas { c, area in draw(tile, sizes[page], in: c, area) } } }
                     .clipped()
                     .background(.white)

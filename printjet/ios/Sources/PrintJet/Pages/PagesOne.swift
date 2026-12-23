@@ -61,7 +61,8 @@ struct PagesOne: View {
     }
 
     private func go() {
-        let n = Int(typed) ?? 0, pages = model.pages
+        // In whatever digits the keyboard has.
+        let n = Int(typed.compactMap(\.wholeNumberValue).map(String.init).joined()) ?? 0, pages = model.pages
         typed = ""
         guard pages.indices.contains(n - 1) else { return model.say("There are pages 1 to \(pages.count).") }
         let to = pages[n - 1].id

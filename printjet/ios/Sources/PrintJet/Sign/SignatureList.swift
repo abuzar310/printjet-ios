@@ -8,6 +8,7 @@ struct SignatureList: View {
     /// Deleted since the list was opened: Undo brings the last one back.
     @State private var deleted: [Signature] = []
     @State private var making = false
+    @State private var made: Signature?
     @State private var sharing: MadeFiles?
     @State private var problem: String?
 
@@ -33,12 +34,12 @@ struct SignatureList: View {
         }
         .animation(.default, value: saved)
         .task { await load() }
-        .sheet(isPresented: $making) {
-            SignatureMaker { new in
-                if let onUse { onUse(new) } else { Task { await load() } }
-            }
-            .themedPresentation()
-        }
+        .sheet(isPresented: $making, onDismiss: {
+            // Not earlier: using it closes this list, and two sheets can't go at once.
+            if let new = made { onUse?(new) }
+            made = nil
+            Task { await load() }
+        }) { SignatureMaker { made = $0 }.themedPresentation() }
         .sheet(item: $sharing) { ScanShareSheet(items: $0.urls).ignoresSafeArea().presentationDetents([.medium, .large]) }
         .alert("That didn't work", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
             Button("OK", role: .cancel) {}

@@ -78,7 +78,11 @@ struct SignView: View {
             demo()
             isSigned = await PdfFile.isSigned(file.doc)
         }
-        .task(id: page) { if let picture = await PageDrawing.shared.picture(file.doc, page, edge: 2400) { shown = Shown(page: page, picture: picture) } }
+        .task(id: page) {
+            let picture = await PageDrawing.shared.picture(file.doc, page, edge: 2400)
+            // One that can't be drawn is an empty one.
+            if !Task.isCancelled { shown = Shown(page: page, picture: picture ?? UIImage()) }
+        }
         .onChange(of: job.saved) {
             guard job.saved else { return }
             stamps.keep(made)

@@ -13,7 +13,7 @@ enum Converter {
         let work = ToolFolder.new()
         defer { try? FileManager.default.removeItem(at: work) }
         let one = ConvertWork(files: files, name: name, out: dir, work: work, progress: progress)
-        let made = switch to {
+        let made: (files: [URL], notes: [String]) = switch to {
         case .pdf: try await one.pdf()
         case .jpg: try await one.jpg()
         case .word: (files: [try await one.word(ai)], notes: [])

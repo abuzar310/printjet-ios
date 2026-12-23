@@ -7,7 +7,7 @@ enum ConvertTrials {
     private static func need(_ right: Bool, _ otherwise: @autoclosure () -> String) throws { if !right { throw LibraryError(otherwise()) } }
 
     /// A heading, a paragraph and a table, with their places in points.
-    private static let written: [(text: String, x: CGFloat, y: CGFloat, size: CGFloat, bold: Bool)] = [
+    nonisolated private static let written: [(text: String, x: CGFloat, y: CGFloat, size: CGFloat, bold: Bool)] = [
         ("Winter prices", 60, 60, 24, true),
         ("The shop is open from Monday to Friday, and on Saturday until noon. Orders can be", 60, 120, 11, false),
         ("left at the door.", 60, 134, 11, false),

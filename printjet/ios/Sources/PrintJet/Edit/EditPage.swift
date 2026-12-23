@@ -17,24 +17,34 @@ struct EditPage: View {
 
     var body: some View {
         ZStack {
-            if let paper = model.paper, paper.page == desk.page {
-                ZoomPicture(
-                    picture: paper.picture, label: "Page \(desk.page + 1)", zoom: zoom, size: desk.size, margin: Self.margin,
-                    grip: ZoomGrip(takes: model.takes, moves: { finger, _ in model.moves(finger) }, ends: model.ends),
-                    // A pen that rests before it draws opens nothing.
-                    onTap: model.tap, onLongPress: desk.tool == nil && desk.sketch == nil ? model.press : nil, onTapBeside: { model.desk.leave() }
-                ) { over(paper.picture) }
-            } else { ProgressView().accessibilityLabel("Page \(desk.page + 1) is opening") }
+            if let paper = model.paper, paper.page == desk.page { sheet(paper.picture) } else { ProgressView().accessibilityLabel("Page \(desk.page + 1) is opening") }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task(id: [desk.page: desk.marks.gone[desk.page] ?? []]) { await model.draw() }
+        .task(id: drawn) { await model.draw() }
         .task(id: model.looks) { await model.load() }
-        .task(id: desk.tool == .pageText ? desk.page : nil) { await model.look() }
+        .task(id: read) { await model.look() }
         .onChange(of: desk.page) { zoom.reset() }
         // The keyboard takes room, and the text grows.
         .onChange(of: zoom.place.frame) { see() }
         .onChange(of: typing?.bounds) { see() }
-        .sensoryFeedback(.alignment, trigger: [model.drag?.guides?.across, model.drag?.guides?.down]) { $1 != [nil, nil] && $0 != $1 }
+        .sensoryFeedback(.alignment, trigger: guides) { old, new in new != [nil, nil] && old != new }
+    }
+
+    // One by one, with their types: together they are too much for the compiler.
+    /// The page and what is taken out of it.
+    private var drawn: [Int: Set<EditPlace>] { [desk.page: desk.marks.gone[desk.page] ?? []] }
+    /// The page whose own text is looked for.
+    private var read: Int? { desk.tool == .pageText ? desk.page : nil }
+    private var guides: [CGFloat?] { [model.drag?.guides?.across, model.drag?.guides?.down] }
+    /// A pen that rests before it draws opens nothing.
+    private var press: ((CGPoint) -> Void)? { desk.tool == nil && desk.sketch == nil ? { model.press($0) } : nil }
+
+    private func sheet(_ picture: UIImage) -> some View {
+        let grip = ZoomGrip(takes: { model.takes($0) }, moves: { finger, _ in model.moves(finger) }, ends: { model.ends() })
+        return ZoomPicture(
+            picture: picture, label: "Page \(desk.page + 1)", zoom: zoom, size: desk.size, margin: Self.margin,
+            grip: grip, onTap: { model.tap($0) }, onLongPress: press, onTapBeside: { model.desk.leave() }
+        ) { over(picture) }
     }
 
     private func see() { if let typing { zoom.show(typing.bounds) } }

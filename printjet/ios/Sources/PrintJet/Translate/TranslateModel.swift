@@ -235,9 +235,9 @@ final class TranslateModel: ObservableObject {
 
     private func goOn() async throws {
         guard let a = desk?.now else { return }
-        let whole = desk?.toDo ?? (0, 0)
+        let whole: (size: Int, parts: Int) = desk?.toDo ?? (size: 0, parts: 0)
         func show() {
-            let left = desk?.toDo ?? (0, 0)
+            let left: (size: Int, parts: Int) = desk?.toDo ?? (size: 0, parts: 0)
             work = TranslateWork(title: "Translating into \(a.to.name)", detail: whole.parts > 1 ? "\(whole.parts - left.parts) of \(whole.parts) parts done" : "", done: whole.size > 0 ? min(1, max(0, 1 - Double(left.size) / Double(whole.size))) : 0)
         }
         show()
@@ -511,10 +511,10 @@ final class TranslateModel: ObservableObject {
 
     private func writeDraft() {
         guard let desk, let dir, !isSecret else { return }
-        let time = ListenTime("Translate")
+        let time = ListenTime("Translate"), file = dir.appendingPathComponent(Self.draft)
         disk.async {
             // Without it only the next start would miss something.
-            try? JSONEncoder().encode(desk).write(to: dir.appendingPathComponent(Self.draft), options: .atomic)
+            try? JSONEncoder().encode(desk).write(to: file, options: .atomic)
             DispatchQueue.main.async { MainActor.assumeIsolated { time.end() } }
         }
     }

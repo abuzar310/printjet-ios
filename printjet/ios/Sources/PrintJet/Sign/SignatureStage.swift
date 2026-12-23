@@ -26,7 +26,6 @@ struct SignatureStage: View {
             }
             .onChange(of: frame.size, initial: true) { zoom.resize(frame.size) }
             .onChange(of: size, initial: true) { zoom.hold(size, margin: Self.margin) }
-            .onChange(of: page) { zoom.reset() }
         }
         .clipped()
         .accessibilityElement()

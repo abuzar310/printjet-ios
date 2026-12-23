@@ -156,7 +156,7 @@ struct EditCrop: View {
     @State private var failed = false
 
     /// Long edge of the picture on the screen, in dots.
-    private static let edge = 2000
+    nonisolated private static let edge = 2000
     private static let whole = Corners(whole: CGSize(width: 1, height: 1))
 
     var body: some View {

@@ -43,7 +43,7 @@ enum SignatureDemo {
     private static func line(_ box: CGRect) -> SignatureLine {
         SignatureLine(dots: (0...90).map { i in
             let t = CGFloat(i) / 90, turn = t * 9 * .pi, high = box.height * (0.5 - 0.35 * t)
-            return SignatureDot(x: box.minX + box.width * t + sin(turn) * 16, y: box.midY - cos(turn) * high, width: 3 + sin(turn * 2))
+            return SignatureDot(x: box.minX + box.width * t - sin(turn) * box.width * 0.08, y: box.midY - cos(turn) * high, width: 3 + sin(turn * 2))
         })
     }
 

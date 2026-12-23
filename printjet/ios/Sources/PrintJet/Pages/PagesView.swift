@@ -26,6 +26,8 @@ private struct PagesWork: View {
     @State private var top: Int?
     @State private var isDragging = false
     @State private var sharing: MadeFiles?
+    /// How many screens were open with this one on top.
+    @State private var depth = 0
 
     private enum Ask: Hashable, Identifiable {
         case add, split, send(move: Bool)
@@ -53,6 +55,8 @@ private struct PagesWork: View {
         .onChange(of: files.files.map(\.id), initial: true) { model.take() }
         .onChange(of: model.edit == nil) { if model.edit != nil { open(start.part) } }
         .onChange(of: model.isGone) { if model.isGone { leave() } }
+        .onAppear { depth = nav.path.count }
+        .onDisappear { if nav.path.count < depth { model.isLeft = true } }
     }
 
     private var message: String {
