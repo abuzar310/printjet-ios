@@ -246,6 +246,8 @@ struct TextWork {
     /// Whether the owner of each PDF allows changing it.
     var mayChange: Bool
 
+    static let noPassword = "The new file has no password."
+
     /// The one file it was made from, if it was one.
     var from: ToolFile? { files.count == 1 ? files[0] : nil }
 

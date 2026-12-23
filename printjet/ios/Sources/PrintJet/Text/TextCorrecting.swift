@@ -74,7 +74,7 @@ struct TextCorrecting: View {
         .onChange(of: focus) { _, now in if let now { chosen = now.part } }
         // After the sheet has gone: what follows shows screens of its own.
         .sheet(isPresented: $saving, onDismiss: { (way, picked) = (picked, nil) }) {
-            TextSaveView(format: $format, formats: model.formats, notes: notes, replaces: kind == .pages ? model.doc : nil) { picked = $0 }.themedPresentation()
+            TextSaveView(format: $format, formats: model.formats, notes: notes, replaces: kind == .pages ? model.replaces : nil) { picked = $0 }.themedPresentation()
         }
         .sheet(isPresented: $looking) { TextDetailsView(model: model, job: job).themedPresentation() }
         .savesText($way, model) { try await model.make(kind) }
@@ -223,11 +223,9 @@ struct TextCorrecting: View {
         if kind == .pages, !fixed.isEmpty {
             out.append("\(GetTextModel.named(fixed)) \(fixed.count == 1 ? "keeps" : "keep") the words that are printed there. Corrections and handwriting go into the other formats.")
         }
-        if model.work?.typed == true { out.append(Self.noPassword) }
+        if model.work?.typed == true { out.append(TextWork.noPassword) }
         return out
     }
-
-    static let noPassword = "The new file has no password."
 }
 
 /// Something to know, above the text; it goes when it is closed.

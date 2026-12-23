@@ -277,9 +277,9 @@ struct ToolHint: View {
 }
 
 extension View {
-    /// Asks before what was set up here is lost by going back; [when] there is something to lose.
-    func asksBeforeLeaving(_ when: Bool, title: String = "Nothing saved yet", message: String = "If you leave now, you have to set this up again. Your own files stay as they are.") -> some View {
-        modifier(AskBeforeLeaving(on: when, title: title, message: message))
+    /// Asks before what was set up here is lost by going back; [when] there is something to lose. [hides]: no way back at all for now.
+    func asksBeforeLeaving(_ when: Bool, hides: Bool = false, title: String = "Nothing saved yet", message: String = "If you leave now, you have to set this up again. Your own files stay as they are.") -> some View {
+        modifier(AskBeforeLeaving(on: when, hides: hides, title: title, message: message))
     }
 
     /// What [job] saved isn't what [made] would give now, once that has changed: leaving asks again.
@@ -288,6 +288,7 @@ extension View {
 
 private struct AskBeforeLeaving: ViewModifier {
     var on: Bool
+    var hides: Bool
     var title: String
     var message: String
     @Environment(\.dismiss) private var dismiss
@@ -295,7 +296,7 @@ private struct AskBeforeLeaving: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .navigationBarBackButtonHidden(on)
+            .navigationBarBackButtonHidden(on || hides)
             .toolbar {
                 if on { ToolbarItem(placement: .cancellationAction) { Button { asking = true } label: { Image(systemName: "chevron.backward") }.tint(.primary).accessibilityLabel("Back") } }
             }

@@ -92,7 +92,8 @@ final class ReceiptModel: ObservableObject {
         for (i, url) in urls.enumerated() {
             let to = dir.appendingPathComponent("\(i + 1).\(url.pathExtension)")
             try FileManager.default.copyItem(at: url, to: to)
-            if ScanImaging.load(to, maxPixels: 64) != nil { out.append(to) }
+            // As large as it is kept: a damaged one may still give a small picture, and would hold up all others then.
+            if autoreleasepool(invoking: { ScanImaging.load(to, maxPixels: ScanImaging.storedPixels) != nil }) { out.append(to) }
         }
         return (out, urls.count - out.count)
     }
@@ -166,10 +167,25 @@ final class ReceiptModel: ObservableObject {
         throw LibraryError("This document was changed or deleted meanwhile. Open it again.")
     }
 
-    private func keep(_ read: [ReceiptPage]) throws {
-        guard let doc else { return }
+    /// Keeps [page] with the document, and gives all its pages as they are now: others may have been read or edited on another screen.
+    private func keep(_ page: ReceiptPage) throws -> [ReceiptPage] {
+        func with(_ all: [ReceiptPage]) -> [ReceiptPage] { (all.filter { $0.page != page.page } + [page]).sorted { $0.page < $1.page } }
+        guard let doc else { return with(read) }
         try same()
-        try Library.shared.change { try $0.beside(doc) { try ReceiptPages.keep(read, $0) } }
+        var now = with(read)
+        try Library.shared.change { try $0.beside(doc) {
+            now = with(ReceiptPages.known($0))
+            try ReceiptPages.keep(now, $0)
+        } }
+        return now
+    }
+
+    /// The screen shows again: with what is kept by now.
+    func look() {
+        guard draft == nil, !job.isBusy, pages > 0, let doc, (try? same()) != nil else { return }
+        let now = ReceiptPages.known(Library.shared.store.side(of: doc)).filter { $0.page < pages }
+        // Pages without a receipt aren't written down in a document that isn't known as one with receipts.
+        if now != read, !now.isEmpty { update(now) }
     }
 
     // MARK: - Reading
@@ -206,9 +222,7 @@ final class ReceiptModel: ObservableObject {
                 if found == nil { none.append(page) }
                 // Read again, but nothing found: what was there is better.
                 if found == nil, receipts.contains(where: { $0.page == page }) { continue }
-                let now = (read.filter { $0.page != page } + [ReceiptPage(page: page, receipt: found)]).sorted { $0.page < $1.page }
-                try keep(now)
-                update(now)
+                update(try keep(ReceiptPage(page: page, receipt: found)))
             }
             // Beside receipts that were found, the screen says by itself where there are none.
             let untold = receipts.isEmpty ? none : none.filter { !without.contains($0) }
@@ -273,9 +287,7 @@ final class ReceiptModel: ObservableObject {
     func save() {
         guard canSave, let draft, let page = shown, let before = page.receipt else { return }
         job.run("Saving") { [self] in
-            let now = read.map { $0.page == page.page ? ReceiptPage(page: $0.page, receipt: draft.edited(before)) : $0 }
-            try keep(now)
-            read = now
+            update(try keep(ReceiptPage(page: page.page, receipt: draft.edited(before))))
             self.draft = nil
         }
     }

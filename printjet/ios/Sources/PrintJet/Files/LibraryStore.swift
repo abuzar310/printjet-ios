@@ -111,38 +111,85 @@ final class LibraryStore {
     @discardableResult
     func add(_ files: [NewDoc], to folder: String? = nil, from: [Doc] = [], set: (inout Doc) -> Void = { _ in }) throws -> [Doc] {
         try change { all, undo in
-            let tree = DocTree(all)
-            let sources = from.map { tree[$0.id] ?? $0 }.flatMap { $0.isFolder ? [$0] + tree.under($0.id) : [$0] }
-            let lock = sources.lazy.compactMap(\.lock).first
-            var made: [Doc] = []
-            for f in files {
-                let at = tree.placeFor(sources, f.folder ?? folder)
-                let ext = f.file.pathExtension.lowercased()
-                var doc = Doc(name: Self.free(Self.clean(f.name), ext, false, at, all), ext: ext)
-                doc.size = Self.size(f.file)
-                doc.pages = pagesIn(f.file)
-                doc.folder = at
-                doc.place = Self.nextPlace(at, all)
-                doc.scanned = Self.hasScan(f.side)
-                doc.lock = lock
-                set(&doc)
-                let kept = file(of: doc), written = part(doc.id).appendingPathComponent(doc.fileName)
-                var moved = false
-                try keep(doc, &undo) { to in
-                    if let side = f.side, fm.fileExists(atPath: side.path) {
-                        try fm.copyItem(at: side, to: to.appendingPathComponent(Self.sideName, isDirectory: true))
-                    }
-                    moved = f.take && (try? fm.moveItem(at: f.file, to: written)) != nil
-                    if !moved { try fm.copyItem(at: f.file, to: written) }
-                }
-                // Back where it was, should another of them fail.
-                if moved { undo.append { [fm] in try? fm.moveItem(at: fm.fileExists(atPath: kept.path) ? kept : written, to: f.file) } }
-                made.append(doc)
-                all.append(doc)
-            }
-            for doc in made { try ready(doc) }
-            return made
+            var names = Names(all)
+            return try add(files, folder, from, &all, &names, &undo, set)
         }
+    }
+
+    /// A file of a tree, in the folders [around] it, the outermost first.
+    struct Within {
+        var around: [String]
+        var file: NewDoc
+    }
+
+    /**
+     Keeps a whole folder at once, all of it or nothing: a new one called [name], with the folders [folders],
+     each given by the names from the outermost on, and [files] in them. [lock]: the PIN of what it came from.
+     */
+    @discardableResult
+    func addTree(_ name: String, to folder: String? = nil, lock: ItemLock? = nil, folders: [[String]] = [], files: [Within]) throws -> Doc {
+        try change { all, undo in
+            var names = Names(all), ids: [[String]: String] = [:]
+            func make(_ name: String, _ folder: String?) -> Doc {
+                var doc = Doc(name: names.free(Self.clean(name), "", true, folder))
+                doc.isFolder = true
+                doc.folder = folder
+                doc.place = names.nextPlace(folder)
+                return doc
+            }
+            var root = make(name, folder)
+            root.lock = lock
+            all.append(root)
+            ids[[]] = root.id
+            func id(_ path: [String]) -> String {
+                if let known = ids[path] { return known }
+                let new = make(path[path.count - 1], id(Array(path.dropLast())))
+                all.append(new)
+                ids[path] = new.id
+                return new.id
+            }
+            for path in folders { _ = id(path) }
+            _ = try add(files.map { f in
+                var new = f.file
+                new.folder = id(f.around)
+                return new
+            }, root.id, [], &all, &names, &undo) { _ in }
+            return root
+        }
+    }
+
+    private func add(_ files: [NewDoc], _ folder: String?, _ from: [Doc], _ all: inout [Doc], _ names: inout Names, _ undo: inout Undo, _ set: (inout Doc) -> Void) throws -> [Doc] {
+        let tree = DocTree(all)
+        let sources = from.map { tree[$0.id] ?? $0 }.flatMap { $0.isFolder ? [$0] + tree.under($0.id) : [$0] }
+        let lock = sources.lazy.compactMap(\.lock).first
+        var made: [Doc] = []
+        for f in files {
+            let at = tree.placeFor(sources, f.folder ?? folder)
+            let ext = f.file.pathExtension.lowercased()
+            var doc = Doc(name: names.free(Self.clean(f.name), ext, false, at), ext: ext)
+            doc.size = Self.size(f.file)
+            doc.pages = pagesIn(f.file)
+            doc.folder = at
+            doc.place = names.nextPlace(at)
+            doc.scanned = Self.hasScan(f.side)
+            doc.lock = lock
+            set(&doc)
+            let kept = file(of: doc), written = part(doc.id).appendingPathComponent(doc.fileName)
+            var moved = false
+            try keep(doc, &undo) { to in
+                if let side = f.side, fm.fileExists(atPath: side.path) {
+                    try fm.copyItem(at: side, to: to.appendingPathComponent(Self.sideName, isDirectory: true))
+                }
+                moved = f.take && (try? fm.moveItem(at: f.file, to: written)) != nil
+                if !moved { try fm.copyItem(at: f.file, to: written) }
+            }
+            // Back where it was, should another of them fail.
+            if moved { undo.append { [fm] in try? fm.moveItem(at: fm.fileExists(atPath: kept.path) ? kept : written, to: f.file) } }
+            made.append(doc)
+            all.append(doc)
+        }
+        for doc in made { try ready(doc) }
+        return made
     }
 
     @discardableResult
@@ -504,6 +551,43 @@ final class LibraryStore {
         var n = 1
         while tree.isTaken("\(name) (\(n))", ext: ext, isFolder: isFolder, folder: folder) { n += 1 }
         return "\(name) (\(n))"
+    }
+
+    /// The names and places that are taken, looked up once in each folder: an archive may bring thousands of files.
+    private struct Names {
+        private let tree: DocTree
+        private var taken: [String?: Set<String>] = [:]
+        private var places: [String?: Int] = [:]
+        /// The last number a name got.
+        private var numbers: [String: Int] = [:]
+
+        init(_ docs: [Doc]) { tree = DocTree(docs) }
+
+        private func key(_ name: String, _ ext: String, _ isFolder: Bool) -> String {
+            "\(isFolder ? "/" : "")\(name)/\(ext)".folding(options: .caseInsensitive, locale: nil)
+        }
+
+        /// [name], or with a number if it is taken there; then it is taken.
+        mutating func free(_ name: String, _ ext: String, _ isFolder: Bool, _ folder: String?) -> String {
+            var there = taken.removeValue(forKey: folder) ?? Set(tree.all(in: folder).filter { $0.binned == nil }.map { key($0.name, $0.ext, $0.isFolder) })
+            defer { taken[folder] = there }
+            if there.insert(key(name, ext, isFolder)).inserted { return name }
+            let what = "\(folder ?? "")/\(key(name, ext, isFolder))"
+            var n = numbers[what] ?? 0
+            while true {
+                n += 1
+                let next = "\(name) (\(n))"
+                guard there.insert(key(next, ext, isFolder)).inserted else { continue }
+                numbers[what] = n
+                return next
+            }
+        }
+
+        mutating func nextPlace(_ folder: String?) -> Int {
+            let next = (places[folder] ?? tree.all(in: folder).map(\.place).max() ?? -1) + 1
+            places[folder] = next
+            return next
+        }
     }
 
     private static func nextPlace(_ folder: String?, _ docs: [Doc]) -> Int {

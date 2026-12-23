@@ -161,6 +161,9 @@ struct DocTree {
         (inside[folder] ?? []).filter { $0.binned == nil }.sorted { $0.place < $1.place }
     }
 
+    /// What is in a folder, also what was put in the bin from there, in no order.
+    func all(in folder: String?) -> [Doc] { inside[folder] ?? [] }
+
     /// Everything in a folder, also in the folders within it, without what was binned from there.
     func under(_ folder: String?) -> [Doc] {
         children(folder).flatMap { $0.isFolder ? [$0] + under($0.id) : [$0] }

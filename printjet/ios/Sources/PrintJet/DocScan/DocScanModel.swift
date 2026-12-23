@@ -507,7 +507,7 @@ final class DocScanModel: ObservableObject {
                 let found = try await aside { ScanImaging.paper(in: page.page) }
                 try Task.checkCancellation()
                 guard crop != nil else { return }
-                if let found { crop?.step(page, .auto, found.turned(page.page.turn, in: page.size)) } else { missed += 1 }
+                if let found { crop?.step(page, .auto, found.turned(page.page.turn, into: page.size)) } else { missed += 1 }
             }
             if offers, missed == 0, let page = on.first { crop?.offer(.auto, page) }
             if missed > 0 { message = on.count == 1 ? "The edges of the paper weren't found. Drag the corners to them." : "The edges of the paper weren't found on \(missed) \(missed == 1 ? "page" : "pages")." }
@@ -532,7 +532,10 @@ final class DocScanModel: ObservableObject {
     /// Shows [page] as it will be, or the frame again.
     func previewCrop(_ page: ScanCrop.Page, _ on: Bool) {
         crop?.letGo(page)
-        guard on, crop?.open.contains(page) == true else { return crop?.preview = on ?? false }
+        guard on, crop?.open.contains(page) == true else {
+            crop?.preview = on
+            return
+        }
         look("Looking for curved lines") { [self] in
             var missed = 0
             // The frame can still be moved meanwhile: then once more.

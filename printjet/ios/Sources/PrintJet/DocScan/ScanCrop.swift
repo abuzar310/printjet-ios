@@ -14,7 +14,7 @@ struct ScanCrop {
         let size: CGSize
         var id: String { page.id }
         var whole: Corners { Corners(whole: size) }
-        fileprivate var start: Corners { page.corners?.turned(page.turn, in: size) ?? whole }
+        fileprivate var start: Corners { page.corners?.turned(page.turn, into: size) ?? whole }
 
         /// [stored]: the picture's size as it is in the file.
         init(_ page: DocScanPage, stored: CGSize) {
@@ -137,7 +137,7 @@ struct ScanCrop {
 
 extension Corners {
     /// The corners in the picture turned clockwise by [degrees], which gives it this [size]; the first is again the left upper one.
-    func turned(_ degrees: Int, in size: CGSize) -> Corners {
+    func turned(_ degrees: Int, into size: CGSize) -> Corners {
         let points = all.map { p in
             switch degrees {
             case 90: CGPoint(x: size.width - p.y, y: p.x)
@@ -151,6 +151,6 @@ extension Corners {
 
     /// Back from `turned`: [size] is still that of the turned picture.
     func stored(_ degrees: Int, in size: CGSize) -> Corners {
-        turned((360 - degrees) % 360, in: degrees % 180 == 0 ? size : CGSize(width: size.height, height: size.width))
+        turned((360 - degrees) % 360, into: degrees % 180 == 0 ? size : CGSize(width: size.height, height: size.width))
     }
 }

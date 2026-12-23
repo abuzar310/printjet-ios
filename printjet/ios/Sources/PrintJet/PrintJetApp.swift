@@ -7,6 +7,7 @@ struct PrintJetApp: App {
     init() {
         ThemeDemo.prepare()
         ToolFolder.sweep()
+        _ = MathsStore.left()
         SignatureStore.cleanUp()
         DemoAI.install()
     }

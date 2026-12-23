@@ -151,10 +151,12 @@ private struct ReceiptOpenBody: View {
         } message: { file in
             Text(model.wrong ? "That password doesn't open “\(file.name)”. Try again." : "“\(file.name)” is locked.")
         }
+        // Its data may have been changed on another screen meanwhile.
+        .onAppear { model.look() }
         .sheet(item: $large) { ReceiptPageSheet(model: model, page: $0.page) }
         .sheet(item: $sharing) { ScanShareSheet(items: $0.urls).ignoresSafeArea().presentationDetents([.medium, .large]) }
         .sheet(item: $saving) { FileSaver(files: $0.urls).ignoresSafeArea() }
-        .asksBeforeLeaving(model.isUnsaved && model.pages > 0 && model.draft == nil, title: "Leave without these pages?", message: "They aren't in My files yet and would be lost.")
+        .asksBeforeLeaving(model.isUnsaved && model.pages > 0 && model.draft == nil, hides: model.draft != nil, title: "Leave without these pages?", message: "They aren't in My files yet and would be lost.")
     }
 
     private var waiting: some View {
@@ -231,7 +233,6 @@ private struct ReceiptOpenBody: View {
             }
         }
         .navigationTitle(editing ? "Edit receipt data" : "Receipt data")
-        .navigationBarBackButtonHidden(editing)
         .toolbar {
             if editing {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { if model.isChanged { discarding = true } else { model.draft = nil } }.disabled(job.isBusy) }

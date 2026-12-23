@@ -2,7 +2,8 @@ import Foundation
 
 /**
  Math's photo, frame and solution on disk until the tool is left: iOS may end PrintJet in the
- background, and a solution costs a minute. Without its notes the folder is emptied at the next start.
+ background, and a solution costs a minute. Every Math screen has a folder of its own. One without notes
+ is deleted at the next start.
  */
 struct MathsKept: Codable, Equatable {
     /// The frame, x and y of its four corners, in pixels of the photo as it shows.
@@ -29,7 +30,20 @@ struct MathsStore {
     var cut: URL { dir.appendingPathComponent("exercise.jpg") }
     private var notes: URL { dir.appendingPathComponent("maths.json") }
 
-    static let own = MathsStore(dir: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Maths", isDirectory: true))
+    static let home = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Maths", isDirectory: true)
+
+    /// A folder for a screen that opens; it is made when a photo comes.
+    static func new(in home: URL = home) -> MathsStore { MathsStore(dir: home.appendingPathComponent(UUID().uuidString, isDirectory: true)) }
+
+    /// What the last start left, the newest first. What is worth nothing any more goes, but not the folders that are [open].
+    static func left(in home: URL = home, open: Set<URL> = []) -> [(store: MathsStore, kept: MathsKept)] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: home.path)) ?? []
+        return names.compactMap { name -> (MathsStore, MathsKept, Date)? in
+            let store = MathsStore(dir: home.appendingPathComponent(name, isDirectory: true))
+            guard !open.contains(store.dir), let kept = store.read() else { return nil }
+            return (store, kept, (try? FileManager.default.attributesOfItem(atPath: store.notes.path)[.modificationDate] as? Date) ?? .distantPast)
+        }.sorted { $0.2 > $1.2 }.map { ($0.0, $0.1) }
+    }
 
     /// What the last start left; nil, and nothing is left any more, unless all of it is there.
     func read() -> MathsKept? {

@@ -117,12 +117,12 @@ func habitsChecks() {
 func cropChecks() {
     let size = CGSize(width: 100, height: 200)
     for turn in [0, 90, 180, 270] {
-        let shown = turn % 180 == 0 ? size : CGSize(width: 200, height: 100), t = frame.turned(turn, in: shown)
+        let shown = turn % 180 == 0 ? size : CGSize(width: 200, height: 100), t = frame.turned(turn, into: shown)
         same("there and back at \(turn)", t.stored(turn, in: shown), frame)
         check("a frame at \(turn)", t.isSound() && t.box.maxX <= shown.width && t.box.maxY <= shown.height)
-        same("the whole at \(turn)", Corners(whole: size).turned(turn, in: shown), Corners(whole: shown))
+        same("the whole at \(turn)", Corners(whole: size).turned(turn, into: shown), Corners(whole: shown))
     }
-    same("a quarter", frame.turned(90, in: CGSize(width: 200, height: 100)).topLeft, CGPoint(x: 30, y: 5))
+    same("a quarter", frame.turned(90, into: CGSize(width: 200, height: 100)).topLeft, CGPoint(x: 30, y: 5))
 
     let file = URL(fileURLWithPath: "/a.jpg")
     let one = ScanCrop.Page(DocScanPage(url: file, turn: 90, corners: frame), stored: size), two = ScanCrop.Page(DocScanPage(url: file), stored: size)

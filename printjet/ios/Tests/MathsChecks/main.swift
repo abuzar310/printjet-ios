@@ -289,6 +289,21 @@ do {
     }
     store.clear()
     store.clear()
+
+    let home = root.appendingPathComponent("Screens"), one = MathsStore.new(in: home), two = MathsStore.new(in: home), three = MathsStore.new(in: home)
+    check("nothing left", MathsStore.left(in: home).isEmpty)
+    for s in [one, two, three] {
+        try s.take(photo)
+        try Data("cut".utf8).write(to: s.cut)
+    }
+    try Data("another".utf8).write(to: two.photo)
+    check("two screens, two photos", (try? Data(contentsOf: one.photo)) != (try? Data(contentsOf: two.photo)))
+    one.write(kept)
+    two.write(kept)
+    try files.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -60)], ofItemAtPath: one.dir.appendingPathComponent("maths.json").path)
+    check("what is open isn't touched", MathsStore.left(in: home, open: [two.dir, three.dir]).map(\.store.dir.lastPathComponent) == [one.dir.lastPathComponent] && files.fileExists(atPath: three.photo.path))
+    check("the newest first", MathsStore.left(in: home).map(\.store.dir.lastPathComponent) == [two, one].map(\.dir.lastPathComponent))
+    check("a photo without notes goes", !files.fileExists(atPath: three.dir.path))
 }
 
 // Pages to look at in a browser: --pages <folder> <font>.

@@ -13,25 +13,25 @@ struct Canvas {
 
     init(_ w: Int, _ h: Int, _ color: UInt32) {
         p = CountPixels(width: w, height: h, rgba: [])
-        p.rgba = (0..<w * h).flatMap { _ in [UInt8(color >> 16 & 255), UInt8(color >> 8 & 255), UInt8(color & 255), 255] }
+        p.rgba = [UInt8](repeating: 255, count: w * h * 4)
+        for i in 0..<w * h { (p.rgba[i * 4], p.rgba[i * 4 + 1], p.rgba[i * 4 + 2]) = (UInt8(color >> 16 & 255), UInt8(color >> 8 & 255), UInt8(color & 255)) }
     }
 
     mutating func fill(_ box: CGRect, _ color: UInt32, _ alpha: Double = 1, _ inside: (Double, Double) -> Bool = { _, _ in true }) {
         let x0 = max(0, Int(box.minX.rounded(.down))), x1 = min(p.width, Int(box.maxX.rounded(.up))), y0 = max(0, Int(box.minY.rounded(.down))), y1 = min(p.height, Int(box.maxY.rounded(.up)))
         guard x0 < x1, y0 < y1 else { return }
-        let c = [Double(color >> 16 & 255), Double(color >> 8 & 255), Double(color & 255)]
-        for y in y0..<y1 { for x in x0..<x1 {
-            var n = 0.0
-            for (dx, dy) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] {
-                let a = Double(x) + dx, b = Double(y) + dy
-                if a >= box.minX, a < box.maxX, b >= box.minY, b < box.maxY, inside(a, b) { n += 0.25 }
-            }
-            if n == 0 { continue }
-            for k in 0..<3 {
-                let i = (y * p.width + x) * 4 + k
-                p.rgba[i] = UInt8(min(255, max(0, Double(p.rgba[i]) * (1 - n * alpha) + c[k] * n * alpha)))
-            }
-        } }
+        let c = (Double(color >> 16 & 255), Double(color >> 8 & 255), Double(color & 255)), left = box.minX, right = box.maxX, top = box.minY, bottom = box.maxY, wide = p.width
+        func quarter(_ a: Double, _ b: Double) -> Double { a >= left && a < right && b >= top && b < bottom && inside(a, b) ? 0.25 : 0 }
+        p.rgba.withUnsafeMutableBufferPointer { rgba in
+            for y in y0..<y1 { for x in x0..<x1 {
+                let a = Double(x), b = Double(y), n = quarter(a + 0.25, b + 0.25) + quarter(a + 0.75, b + 0.25) + quarter(a + 0.25, b + 0.75) + quarter(a + 0.75, b + 0.75)
+                if n == 0 { continue }
+                let i = (y * wide + x) * 4, k = n * alpha
+                rgba[i] = UInt8(min(255, max(0, Double(rgba[i]) * (1 - k) + c.0 * k)))
+                rgba[i + 1] = UInt8(min(255, max(0, Double(rgba[i + 1]) * (1 - k) + c.1 * k)))
+                rgba[i + 2] = UInt8(min(255, max(0, Double(rgba[i + 2]) * (1 - k) + c.2 * k)))
+            } }
+        }
     }
 
     static func around(_ x: Double, _ y: Double, _ r: Double) -> CGRect { CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r) }
@@ -83,8 +83,8 @@ struct Dice {
 /// The five photos of CountPhotos.kt, and some harder ones.
 enum CountPhotos {
     /// 23 coins of three sizes on a wooden table.
-    static func coins() -> MadePhoto {
-        var d = Dice(seed: 3), c = Canvas(1600, 1200, 0x9B7653), things: [CountMark] = []
+    static func coins(_ seed: UInt64 = 3) -> MadePhoto {
+        var d = Dice(seed: seed), c = Canvas(1600, 1200, 0x9B7653), things: [CountMark] = []
         for y in stride(from: 0.0, to: 1200, by: 34) { c.bar(800, y + 6, 1600, 5, 0.43, 0x8A6746) }
         while things.count < 23 {
             let r = [52.0, 62, 74][d.next(3)], x = 90 + d.part() * 1420, y = 90 + d.part() * 1020
@@ -132,8 +132,8 @@ enum CountPhotos {
     }
 
     /// 154 pills: [tablets] and two-coloured capsules, turned every way.
-    static func pills() -> (all: MadePhoto, tablets: [CountMark], capsules: [CountMark]) {
-        var d = Dice(seed: 8), c = Canvas(2800, 2100, 0x31546B), tablets: [CountMark] = [], capsules: [CountMark] = []
+    static func pills(_ seed: UInt64 = 8) -> (all: MadePhoto, tablets: [CountMark], capsules: [CountMark]) {
+        var d = Dice(seed: seed), c = Canvas(2800, 2100, 0x31546B), tablets: [CountMark] = [], capsules: [CountMark] = []
         for row in 0..<11 { for i in 0..<14 {
             let x = 140 + Double(i) * 190 + d.part() * 50, y = 120 + Double(row) * 180 + d.part() * 50
             if d.next(5) < 3 {
@@ -180,8 +180,8 @@ enum CountPhotos {
     }
 
     /// One coin on a table with a strong grain: nothing else is like it.
-    static func alone() -> MadePhoto {
-        var d = Dice(seed: 10), c = Canvas(1600, 1200, 0x9B7653)
+    static func alone(_ seed: UInt64 = 10) -> MadePhoto {
+        var d = Dice(seed: seed), c = Canvas(1600, 1200, 0x9B7653)
         for _ in 0..<400 { c.bar(d.part() * 1600, d.part() * 1200, 60 + d.part() * 300, 3 + d.part() * 6, d.part() * 6, [0x8A6746, 0x7A5736, 0xAB8663][d.next(3)]) }
         c.circle(507, 409, 70, 0, 0.4)
         c.circle(500, 400, 70, 0xC9CDD2)
@@ -191,8 +191,8 @@ enum CountPhotos {
     }
 
     /// 37 screws thrown on a cloth, some lying across others.
-    static func screws() -> MadePhoto {
-        var d = Dice(seed: 12), c = Canvas(1600, 1200, 0x3C6E57), things: [CountMark] = []
+    static func screws(_ seed: UInt64 = 12) -> MadePhoto {
+        var d = Dice(seed: seed), c = Canvas(1600, 1200, 0x3C6E57), things: [CountMark] = []
         for n in 0..<37 {
             let x = 120 + Double(n % 8) * 190 + d.part() * 60, y = 110 + Double(n / 8) * 225 + d.part() * 70, turn = d.part() * 360, a = turn * .pi / 180
             c.bar(x + 5, y + 6, 130, 20, turn, 0, 0.35)

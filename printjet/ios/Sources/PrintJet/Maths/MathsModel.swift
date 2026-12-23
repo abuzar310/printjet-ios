@@ -18,7 +18,9 @@ final class MathsModel: ObservableObject {
     private var turns = 0
     private var answer: String?
     private var language = ""
-    private let store = MathsStore.own
+    private var store = MathsStore.new()
+    /// The folders of the Math screens that are open.
+    private static var open: Set<URL> = []
 
     /// The longest edge of the photo on the screen, and of the one the exercise is cut from.
     private nonisolated static let shown = 2000, sent = 4000
@@ -30,8 +32,14 @@ final class MathsModel: ObservableObject {
     /// With the documents the tool was opened with, or where it was when iOS ended PrintJet.
     func begin(_ files: [ToolFile]) {
         guard picture == nil else { return }
+        Self.open.insert(store.dir)
         if let file = files.first { return open(file) }
-        guard let kept = store.read() else { return }
+        let left = MathsStore.left(open: Self.open)
+        for old in left.dropFirst() { old.store.clear() }
+        guard let (old, kept) = left.first else { return }
+        Self.open.remove(store.dir)
+        Self.open.insert(old.dir)
+        store = old
         let doc = kept.from.flatMap { Library.shared[$0] }
         // It may have become private since, or be gone.
         if kept.from != nil, doc.map({ Library.shared.tree.isPrivate($0) || Library.shared.tree.isBinned($0) }) ?? true { return store.clear() }
@@ -152,6 +160,7 @@ final class MathsModel: ObservableObject {
         job.stop()
         forget()
         store.clear()
+        Self.open.remove(store.dir)
     }
 
     private func forget() {

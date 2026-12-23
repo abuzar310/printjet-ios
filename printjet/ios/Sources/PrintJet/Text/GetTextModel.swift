@@ -161,6 +161,17 @@ final class GetTextModel: ObservableObject {
     /// The document of My files that is open, as long as it is still the same.
     var doc: Doc? { Library.shared[work?.from?.doc?.id].flatMap { $0.changed == version ? $0 : nil } }
 
+    /// The document whose place the new pages can take: they are a PDF, so a photo keeps its own.
+    var replaces: Doc? { doc.flatMap { $0.ext.lowercased() == "pdf" ? $0 : nil } }
+
+    /// What goes with the pages of [replaces]; nil if nothing does.
+    var lostByReplacing: String? {
+        var out: [String] = []
+        if work?.typed == true { out.append("\(TextWork.noPassword) Anyone who gets the file can open it.") }
+        if converted != nil { out.append("The handwriting is gone then. Save the pages as a new file to keep both.") }
+        return out.isEmpty ? nil : out.joined(separator: " ")
+    }
+
     /// Beside a document that needs its password or a PIN, its text would lie open.
     private var keepsBeside: Doc? { work?.typed == false ? doc.flatMap { Library.shared.tree.isPrivate($0) ? nil : $0 } : nil }
 

@@ -251,8 +251,14 @@ struct ScanLines {
     /// Where a column gets much brighter or darker at once.
     private static func steps(_ p: ScanRaster, _ top: Int, _ bottom: Int, _ x: Int) -> [Double] {
         guard bottom > top else { return [] }
-        let grey = (top - 4..<bottom + 4).map { y in (-1...1).reduce(0) { $0 + ScanRaster.luma(p[x + $1, y]) } }
-        let step = (0..<bottom - top).map { y in abs((0..<4).reduce(0) { $0 + grey[y + $1] - grey[y + 4 + $1] }) / 12 }
+        // Plain loops: the Mac's compiler gives up on the short form.
+        var grey: [Int] = [], step: [Int] = []
+        for y in (top - 4)..<(bottom + 4) { grey.append(ScanRaster.luma(p[x - 1, y]) + ScanRaster.luma(p[x, y]) + ScanRaster.luma(p[x + 1, y])) }
+        for y in 0..<(bottom - top) {
+            var apart = 0
+            for i in 0..<4 { apart += grey[y + i] - grey[y + 4 + i] }
+            step.append(abs(apart) / 12)
+        }
         return step.indices.filter { y in
             step[y] > 24 && (max(0, y - 3)...min(step.count - 1, y + 3)).allSatisfy { step[$0] < step[y] || step[$0] == step[y] && $0 >= y }
         }.map { Double(top + $0) - 0.5 }

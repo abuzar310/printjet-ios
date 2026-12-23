@@ -41,8 +41,11 @@ struct ReceiptPicture: View {
             } else { ProgressView() }
         }
         .task(id: page) {
-            picture = await model.image(page, edge).map { UIImage(cgImage: $0) }
-            failed = picture == nil && !Task.isCancelled
+            (picture, failed) = (nil, false)
+            let drawn = await model.image(page, edge).map { UIImage(cgImage: $0) }
+            // Another page shows by now.
+            guard !Task.isCancelled else { return }
+            (picture, failed) = (drawn, drawn == nil)
         }
     }
 }

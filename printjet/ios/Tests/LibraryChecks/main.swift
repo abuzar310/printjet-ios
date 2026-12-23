@@ -240,5 +240,53 @@ do {
     same("too long", problem(String(repeating: "x", count: 201)), "This name is too long.")
 }
 
+// A whole folder at once, as it comes out of an archive.
+do {
+    let l = library("trees", pages: 2)
+    let bills = try l.addFolder("Bills")
+    try l.addFolder("Mail", to: bills.id)
+    let first = made("file.pdf", "one")
+    let root = try l.addTree("Mail", to: bills.id, folders: [["Empty"], ["A", "B"], []], files: [
+        .init(around: ["A"], file: NewDoc(first, name: "Letter", take: true)), .init(around: ["A"], file: NewDoc(made("file.pdf", "two"), name: "letter")),
+        .init(around: ["A"], file: NewDoc(made("file.pdf", "three"), name: "LETTER")), .init(around: [], file: NewDoc(made("file"), name: "README")), .init(around: ["C", "D"], file: NewDoc(made("file.txt"), name: "x")),
+    ])
+    func paths(_ l: LibraryStore) -> [String] {
+        let tree = l.tree
+        return tree.under(root.id).map { (tree.around($0).dropFirst(2).map(\.name) + [$0.fileName]).joined(separator: "/") }
+    }
+    same("its name was taken", root.name, "Mail (1)")
+    let want = ["Empty", "A", "A/B", "A/Letter.pdf", "A/letter (1).pdf", "A/LETTER (2).pdf", "C", "C/D", "C/D/x.txt", "README"]
+    same("all of it", paths(l), want)
+    same("also after a restart", paths(library("trees", pages: 2)), want)
+    check("moved, not copied", !fm.fileExists(atPath: first.path))
+    same("pages", l.docs.first { $0.name == "Letter" }?.pages, 2)
+    let before = l.docs, given = made("a.txt")
+    check("all or nothing", (try? l.addTree("Half", files: [.init(around: ["A"], file: NewDoc(given, take: true)), .init(around: [], file: NewDoc(root.id.isEmpty ? given : URL(fileURLWithPath: "/gone")))])) == nil)
+    check("nothing of it stays", l.docs == before && text(given) == "x")
+    let lock = ItemLock(pin: "made up", face: false)
+    let shut = try l.addTree("Locked", lock: lock, files: [.init(around: ["In"], file: NewDoc(given))])
+    check("what came from behind a PIN stays there", l.docs.filter { l.tree.around($0).contains { $0.id == shut.id } }.allSatisfy { l.tree.isPrivate($0) } && l.tree.isPrivate(shut))
+
+    let many = library()
+    let source = (0..<3000).map { _ in made("file.txt") }
+    let start = Date()
+    try many.addTree("Many", files: source.enumerated().map { .init(around: ["\($0 % 7)"], file: NewDoc($1, name: "same", take: true)) })
+    check("3,000 files of one name in \(Int(Date().timeIntervalSince(start))) s", Date().timeIntervalSince(start) < 20)
+    same("each with a name of its own", Set(many.docs.map { "\($0.folder ?? "") \($0.name)" }).count, many.docs.count)
+}
+
+// The archives of a day.
+do {
+    let saved = UserDefaults(suiteName: "printjet-library-checks")!
+    saved.removePersistentDomain(forName: "printjet-library-checks")
+    let day = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 22, hour: 9))!
+    func next(_ now: Date, _ taken: Set<String> = []) -> Int { Int(DocNames.archive(now: now, in: saved) { taken.contains(String($0.split(separator: " ").last!)) }.split(separator: " ").last!)! }
+    same("they go up", [next(day), next(day), next(day)], [1, 2, 3])
+    same("past one that is there", next(day, ["4", "5"]), 6)
+    same("and on", next(day), 7)
+    same("each day from 1", next(day.addingTimeInterval(86400)), 1)
+    saved.removePersistentDomain(forName: "printjet-library-checks")
+}
+
 print("My files: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)
