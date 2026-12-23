@@ -56,14 +56,16 @@ final class CountModel: ObservableObject {
     }
 
     func open(_ file: ToolFile, given: Bool = false) {
+        // One that comes late, from iCloud, when another is open already: it would take the marks with it.
+        guard photo == nil, !job.isBusy else {
+            if file.doc == nil { try? FileManager.default.removeItem(at: file.url) }
+            return
+        }
         job.run("Opening the photo") { [weak self] in
             // Copies made for this tool go; documents of My files stay.
             defer { if file.doc == nil { try? FileManager.default.removeItem(at: file.url) } }
             let url = file.url
-            let image = try await aside { () -> CGImage in
-                guard let image = ScanImaging.load(url, maxPixels: Self.edge) else { throw LibraryError("This picture can't be read.") }
-                return image
-            }
+            let image = try await aside { try MeasureInk.photo(url, maxPixels: Self.edge) }
             try Task.checkCancellation()
             self?.show(image, from: file.doc, given: given)
         }
@@ -114,7 +116,12 @@ final class CountModel: ObservableObject {
         guard kind != .like || example != nil && example?.isNull == false else { return }
         let dir = folder.appendingPathComponent("ai-\(UUID().uuidString)", isDirectory: true), job = job
         job.run("Counting with the AI") { [weak self] in
-            defer { try? FileManager.default.removeItem(at: dir) }
+            // Many questions take a while; one that iOS cuts off would cost all of them.
+            let time = BackgroundTime("Count")
+            defer {
+                time.end()
+                try? FileManager.default.removeItem(at: dir)
+            }
             let sample = try await aside { () -> Attachment? in
                 try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
                 return try example.map { try Self.enlarged(image, $0, in: dir) }

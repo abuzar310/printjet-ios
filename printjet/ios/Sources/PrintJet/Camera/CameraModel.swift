@@ -109,13 +109,14 @@ final class CameraModel: ObservableObject {
     }
 
     /// Pictures from Photos, copies of their own, go with the photos taken before; then it is done.
-    func choose(_ files: [URL]) {
+    func choose(_ files: [URL], missing: Int = 0) {
         guard !finishing, !isClosed else { return files.forEach(drop) }
         let before = job
         finishing = true
         job = Task {
             await before?.value
-            var failed = 0
+            // [missing]: chosen, but not to be had.
+            var failed = missing
             for from in files {
                 guard !isClosed, !isFull else { drop(from); continue }
                 let file = newFile()
@@ -172,6 +173,13 @@ final class CameraModel: ObservableObject {
     /// Closes the camera; photos that were taken are deleted. Who asked hears that there are none.
     func close() {
         guard !isClosed else { return }
+        abandon()
+        onDone([])
+    }
+
+    /// The photos go, and nobody is told: the camera is used for something else.
+    func abandon() {
+        guard !isClosed else { return }
         isClosed = true
         shots = []
         let before = job
@@ -181,7 +189,6 @@ final class CameraModel: ObservableObject {
             await before?.value
             sweep()
         }
-        onDone([])
     }
 
     private func sweep() { try? FileManager.default.removeItem(at: dir) }

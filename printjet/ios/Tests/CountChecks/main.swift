@@ -173,6 +173,29 @@ part("rest") {
         let small = m.pulled(c, by: CGSize(width: c == 0 || c == 3 ? 300 : -300, height: c < 2 ? 300 : -300), least: 5, in: CGSize(width: 400, height: 400))
         check("corner \(c): never turned inside out", small.width >= 5 && small.height >= 5)
     }
+    // Its middle on the photo, but not all corners.
+    let out = CountMark(x: 60, y: 100, width: 400, height: 60, turn: 0.5), room = CGSize(width: 2000, height: 2000)
+    for c in 0..<4 {
+        let still = out.pulled(c, by: .zero, least: 5, in: room)
+        check("corner \(c) beside the photo stays when it is only touched", abs(still.width - 400) < 1e-6 && abs(still.height - 60) < 1e-6 && abs(still.x - 60) < 1e-6)
+    }
+    let further = out.pulled(0, by: CGSize(width: -50, height: 0), least: 5, in: room)
+    check("but goes no further out", abs(further.corners[0].x - out.corners[0].x) < 1e-6)
+    check("the handle is over the upper side", hypot(m.handle(30).x - (100 + 40 * sin(Double.pi / 6)), m.handle(30).y - (100 - 40 * cos(Double.pi / 6))) < 1e-9)
+
+    // Held closely enough, all corners and the handle still show.
+    let screen = CGSize(width: 393, height: 560), pixels = CGSize(width: 2250, height: 3000), off = 46.0
+    for t in [CountMark(x: 1000, y: 1500, width: 100, height: 1500), CountMark(x: 1000, y: 1500, width: 100, height: 1500, turn: 1.2), CountMark(x: 60, y: 60, width: 100, height: 100),
+              CountMark(x: 1100, y: 40, width: 200, height: 80), CountMark(x: 1125, y: 1500, width: 2250, height: 3000), CountMark(x: 1500, y: 1000, width: 12, height: 12)] {
+        var place = ZoomPlace(most: 10)
+        place.resize(screen)
+        place.hold(pixels, margin: off)
+        place.by(t.closeUp(in: screen, scale: place.scale, stem: off), around: place.toScreen(t.center))
+        let now = place.toScreen(t.center)
+        place.by(1, around: .zero, pan: CGPoint(x: screen.width / 2 - now.x, y: screen.height / 2 - now.y))
+        let shown = CGRect(origin: .zero, size: screen).insetBy(dx: -0.01, dy: -0.01)
+        check("a frame of \(t.width) x \(t.height) at \(t.x), \(t.y) can be held", (t.corners + [t.handle(34 / place.scale)]).allSatisfy { shown.contains(place.toScreen($0)) })
+    }
     same("nearly level is level", m.turned(to: at(101, 40)).turn, 0)
     check("turned to where the finger is", abs(m.turned(to: at(160, 40)).turn - .pi / 4) < 1e-9)
     check("the box around it", abs(m.box.width - (80 * cos(Double.pi / 6) + 10)) < 1e-9)
@@ -186,6 +209,13 @@ part("rest") {
     let empty = CountPixels(width: 90, height: 60, rgba: [UInt8](repeating: 120, count: 90 * 60 * 4))
     same("a photo of nothing", CountFinder.around(at(500, -3), in: empty).width, 90 / 8.0)
     same("nothing like nothing", (try? CountFinder.like(CountMark(x: 40, y: 30, width: 20, height: 20), in: empty).count) ?? -1, 1)
+    // 2,500 small squares: more than can be shown, so it says so and doesn't stop at a number.
+    var grid = CountPixels(width: 1000, height: 1000, rgba: [UInt8](repeating: 230, count: 4_000_000))
+    for v in 0..<1000 { for u in 0..<1000 where u % 20 >= 5 && u % 20 < 15 && v % 20 >= 5 && v % 20 < 15 { for c in 0..<3 { grid.rgba[(v * 1000 + u) * 4 + c] = 40 } } }
+    do {
+        let some = try CountFinder.like(CountMark(x: 510, y: 510, width: 12, height: 12), in: grid)
+        check("too many are not cut off: \(some.count)", false)
+    } catch { check("too many are not cut off", (error as? LibraryError)?.errorDescription == CountSearch.tooMany.errorDescription) }
     struct Stop: Error {}
     do { _ = try CountFinder.like(circles.things[0].scaled(0.15), in: circles.picture.shrunk(0.15)) { throw Stop() }; check("it can be stopped", false) } catch { check("it can be stopped", error is Stop) }
 

@@ -92,6 +92,8 @@ struct ScanColourPanel: View {
     @Binding var strength: Int?
     @Binding var comparing: Bool
     @State private var looks: [ScanFilter: ScanLook] = [:]
+    /// A finger is on the slider.
+    @State private var sliding = false
 
     var body: some View {
         if let page = model.page {
@@ -107,9 +109,13 @@ struct ScanColourPanel: View {
                     Slider(value: Binding(get: { Double(strength ?? page.look.strength) }, set: { strength = Int($0.rounded()) }), in: 0...100) {
                         Text("Strength")
                     } onEditingChanged: { on in
-                        guard !on, let new = strength else { return }
-                        strength = nil
-                        if new != page.look.strength { model.setStrength(page, new) }
+                        sliding = on
+                        if !on { keep(page) }
+                    }
+                    // VoiceOver changes the value without a finger that lets go.
+                    .task(id: strength) {
+                        guard strength != nil, (try? await Task.sleep(for: .milliseconds(600))) != nil, !sliding else { return }
+                        keep(page)
                     }
                     Text("\(strength ?? page.look.strength)").font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1).fixedSize().frame(minWidth: 32, alignment: .trailing).accessibilityHidden(true)
                 }
@@ -122,6 +128,12 @@ struct ScanColourPanel: View {
                 looks = (try? await aside { Dictionary(uniqueKeysWithValues: ScanFilter.allCases.map { ($0, DocScanModel.look(page, $0)) }) }) ?? [:]
             }
         }
+    }
+
+    private func keep(_ page: DocScanPage) {
+        guard let new = strength else { return }
+        strength = nil
+        if new != page.look.strength { model.setStrength(page, new) }
     }
 
     private func choice(_ filter: ScanFilter, _ page: DocScanPage) -> some View {

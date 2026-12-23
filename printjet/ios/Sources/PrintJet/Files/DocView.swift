@@ -92,8 +92,9 @@ struct DocView: View {
     private func tools(_ doc: Doc) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 4) {
-                if doc.scanned, doc.kind == .pdf {
-                    Button { nav.open(.docScan, [ToolFile(doc)]) } label: { BarLabel(title: "Edit scan", symbol: "doc.viewfinder").frame(width: 76) }
+                // An ID card counts as scanned too, but has no pages beside it.
+                if doc.scanned, doc.kind == .pdf, LibraryStore.hasScan(Library.shared.store.side(of: doc)) {
+                    Button { nav.open(.tool(ToolStart(tool: .docScan, files: [ToolFile(doc)], page: page))) } label: { BarLabel(title: "Edit scan", symbol: "doc.viewfinder").frame(width: 76) }
                 }
                 ForEach(Tool.on(doc)) { tool in
                     Button { nav.open(tool, [ToolFile(doc)]) } label: { BarLabel(title: tool.title, symbol: tool.symbol).frame(width: 76) }

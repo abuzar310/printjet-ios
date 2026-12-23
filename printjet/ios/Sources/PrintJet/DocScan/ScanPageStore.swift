@@ -191,6 +191,8 @@ final class ScanPageStore {
     private(set) var pages: [DocScanPage] = []
     /// The list couldn't be written: the phone is full.
     private(set) var isUnwritten = false
+    /// How many are putting pages into it just now: their pictures are in the folder before they are pages.
+    var adding = 0
     private var list: URL { dir.appendingPathComponent(Self.name) }
 
     static let name = "pages.json"
@@ -265,12 +267,13 @@ final class ScanPageStore {
     }
 
     func clear() {
-        save([])
+        remove(pages.map(\.id))
         tidy()
     }
 
     /// Deletes what a run that ended in the middle left behind: pictures that are no page.
     func tidy() {
+        guard adding == 0 else { return }
         let known = Set(pages.map(\.url.lastPathComponent))
         for file in (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
         where file.lastPathComponent != Self.name && !known.contains(file.lastPathComponent) { try? FileManager.default.removeItem(at: file) }

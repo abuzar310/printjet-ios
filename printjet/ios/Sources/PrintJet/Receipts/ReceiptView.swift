@@ -25,7 +25,7 @@ private struct ReceiptStart: View {
             .navigationTitle("Receipts")
             .navigationBarTitleDisplayMode(.inline)
             // On a screen of its own, so that Back comes here again.
-            .picksFiles($source, kinds: Tool.receipt.takes, many: true) { nav.open(.receipt, $0) }
+            .picksFiles($source, kinds: Tool.receipt.takes, many: true, mode: .receipt) { nav.open(.receipt, $0) }
             .task(id: library.tree.docs) { await list.look() }
     }
 }

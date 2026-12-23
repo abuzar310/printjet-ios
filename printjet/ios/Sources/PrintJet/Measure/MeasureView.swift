@@ -111,6 +111,8 @@ private struct MeasureTip: View {
             Text(text).foregroundStyle(isProblem ? Color.red : Color.secondary)
         }
         .font(.subheadline)
+        // Larger, the words would leave nothing of the photo. VoiceOver reads them all the same.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
@@ -138,12 +140,14 @@ private struct MeasureKnownScreen: View {
                 }
                 .padding(.horizontal, 16)
             }
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             if model.known.long > model.known.short {
                 HStack {
                     Text("Upper edge \(Self.plain(model.sides.upper)), side \(Self.plain(model.sides.side))").font(.subheadline)
                     Spacer(minLength: 8)
                     Button("Swap") { model.swapSides() }.frame(minWidth: 44, minHeight: 44)
                 }
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 .padding(.horizontal, 16)
             }
         }
@@ -269,56 +273,93 @@ private struct MeasurePointsScreen: View {
         return CGPoint(x: min(photo.size.width, max(0, q.x)), y: min(photo.size.height, max(0, q.y)))
     }
 
+    /// What the pointer does where it is now.
+    private struct Now {
+        var plane: MeasurePlane
+        var outline: MeasureOutline
+        /// The point it has jumped onto.
+        var near: CGPoint?
+        var pointer: CGPoint
+        var next: MeasureOutline.Next
+        var live: MeasurePlace?
+    }
+
+    private var now: Now {
+        let plane = model.plane, outline = model.outline
+        let free: CGPoint = zoom.place.frame == .zero ? aim : seen(zoom.toScreen(aim))
+        let near: CGPoint? = outline.near(free, reach: Self.snap / zoom.scale), pointer: CGPoint = near ?? free
+        return Now(plane: plane, outline: outline, near: near, pointer: pointer, next: outline.next(pointer, plane), live: outline.live(pointer, plane))
+    }
+
+    // In parts: one long expression is too much for the Mac's compiler.
     var body: some View {
-        let plane = model.plane, outline = model.outline, free = zoom.place.frame == .zero ? aim : seen(zoom.toScreen(aim))
-        let near = outline.near(free, reach: Self.snap / zoom.scale), pointer = near ?? free, next = outline.next(pointer, plane), live = outline.live(pointer, plane)
+        let now = now
         VStack(spacing: 0) {
-            ZoomPicture(picture: photo.picture, label: "Photo with \(outline.spots.isEmpty ? "no points" : outline.spots.count == 1 ? "1 point" : "\(outline.spots.count) points")",
-                        zoom: zoom, size: photo.size, canMove: false, margin: 8, grip: grip, onTap: { aim = $0 }) {
-                Canvas { c, size in draw(c, size, outline, plane, pointer, live, next) }.accessibilityHidden(true)
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityHint("The actions move the pointer")
-            .accessibilityActions {
-                ForEach(Self.ways, id: \.name) { way in Button("Pointer \(way.name)") { aim = seen(CGPoint(x: zoom.toScreen(aim).x + way.x, y: zoom.toScreen(aim).y + way.y)) } }
-            }
-            MeasureTip(text: Self.tip(outline, next, onSurface: plane.at(pointer) != nil, near: near != nil, lost: outline.places(plane) == nil), others: Tips.all)
+            picture(now)
+            MeasureTip(text: Self.tip(now.outline, now.next, onSurface: now.plane.at(now.pointer) != nil, near: now.near != nil, lost: now.outline.places(now.plane) == nil), others: Tips.all)
         }
-        .bottomBar {
-            HStack(spacing: 8) {
-                // Never a second line: the bar would grow and move the photo.
-                Text(live.map { model.unit.length(length(outline, plane, $0)) } ?? "").font(.headline.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.5)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Button {
-                    if next == .start || next == .add { tick() }
-                    model.plus(pointer)
-                } label: { Image(systemName: "plus").font(.title2.weight(.semibold)).frame(width: 44, height: 32) }
-                    .primaryActionStyle()
-                    .disabled(next == .nothing)
-                    .accessibilityLabel("Set a point")
-                HStack {
-                    if outline.spots.count > 1 { Button { model.go(.result) } label: { Text("Next").font(.headline).lineLimit(1).frame(minHeight: 24) }.secondaryActionStyle() }
-                }
-                .frame(maxWidth: .infinity, alignment: .trailing)
-            }
-            .controlSize(.large)
-            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-            .frame(minHeight: 56)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-        }
+        .bottomBar { bar(now) }
         .navigationTitle("Measure")
-        .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button { model.showsLengths.toggle() } label: { Image(systemName: model.showsLengths ? "eye.slash" : "eye") }
-                    .accessibilityLabel(model.showsLengths ? "Hide lengths" : "Show lengths").disabled(outline.spots.count < 2)
-                Button { model.deleteAll() } label: { Image(systemName: "trash") }.accessibilityLabel("Delete all points").disabled(outline.spots.isEmpty)
-                Button { model.undo() } label: { Image(systemName: "arrow.uturn.backward") }.accessibilityLabel("Undo").disabled(!model.canUndo)
-            }
-        }
+        .toolbar { ToolbarItemGroup(placement: .primaryAction) { tools(now.outline) } }
         .sensoryFeedback(.selection, trigger: ticks)
         // Felt when the pointer jumps onto a point, but not over and over; the point just set was felt already.
-        .onChange(of: near) { _, near in if near != nil, Date().timeIntervalSince(felt) > 3 { tick() } }
+        .onChange(of: now.near) { _, near in if near != nil, Date().timeIntervalSince(felt) > 3 { tick() } }
+    }
+
+    private func label(_ points: Int) -> String { points == 0 ? "Photo with no points" : points == 1 ? "Photo with 1 point" : "Photo with \(points) points" }
+
+    private func picture(_ now: Now) -> some View {
+        ZoomPicture(picture: photo.picture, label: label(now.outline.spots.count), zoom: zoom, size: photo.size, canMove: false, margin: 8, grip: grip, onTap: { aim = $0 }) {
+            Canvas { c, size in draw(c, size, now.outline, now.plane, now.pointer, now.live, now.next) }.accessibilityHidden(true)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("The actions move the pointer")
+        .accessibilityActions {
+            ForEach(Self.ways, id: \.name) { way in Button("Pointer \(way.name)") { push(way.x, way.y) } }
+        }
+    }
+
+    private func push(_ x: CGFloat, _ y: CGFloat) {
+        let at = zoom.toScreen(aim)
+        aim = seen(CGPoint(x: at.x + x, y: at.y + y))
+    }
+
+    private func bar(_ now: Now) -> some View {
+        HStack(spacing: 8) {
+            // Never a second line: the bar would grow and move the photo.
+            Text(running(now)).font(.headline.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.5)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+                if now.next == .start || now.next == .add { tick() }
+                model.plus(now.pointer)
+            } label: { Image(systemName: "plus").font(.title2.weight(.semibold)).frame(width: 44, height: 32) }
+                .primaryActionStyle()
+                .disabled(now.next == .nothing)
+                .accessibilityLabel("Set a point")
+            HStack {
+                if now.outline.spots.count > 1 { Button { model.go(.result) } label: { Text("Next").font(.headline).lineLimit(1).frame(minHeight: 24) }.secondaryActionStyle() }
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .controlSize(.large)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .frame(minHeight: 56)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+
+    /// The length of the line that is being drawn.
+    private func running(_ now: Now) -> String {
+        guard let live = now.live else { return "" }
+        return model.unit.length(length(now.outline, now.plane, live))
+    }
+
+    @ViewBuilder
+    private func tools(_ outline: MeasureOutline) -> some View {
+        Button { model.showsLengths.toggle() } label: { Image(systemName: model.showsLengths ? "eye.slash" : "eye") }
+            .accessibilityLabel(model.showsLengths ? "Hide lengths" : "Show lengths").disabled(outline.spots.count < 2)
+        Button { model.deleteAll() } label: { Image(systemName: "trash") }.accessibilityLabel("Delete all points").disabled(outline.spots.isEmpty)
+        Button { model.undo() } label: { Image(systemName: "arrow.uturn.backward") }.accessibilityLabel("Undo").disabled(!model.canUndo)
     }
 
     private static let ways: [(name: String, x: CGFloat, y: CGFloat)] = [("left", -20, 0), ("right", 20, 0), ("up", 0, -20), ("down", 0, 20)]

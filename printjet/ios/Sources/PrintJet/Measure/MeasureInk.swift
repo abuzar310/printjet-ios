@@ -2,6 +2,20 @@ import UIKit
 
 /// Draws a MeasureDrawing: on the screen, in a picture and in a PDF, where lines stay lines and words can be searched.
 enum MeasureInk {
+    /// The photo in [url], for Measure and Count, upright and at most [maxPixels] long. On white where one can be seen through: it would be black in a file. Off the main thread.
+    static func photo(_ url: URL, maxPixels: Int) throws -> CGImage {
+        guard let image = ScanImaging.load(url, maxPixels: maxPixels) else { throw LibraryError("This picture can't be read.") }
+        if [.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo) { return image }
+        let all = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let c = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { throw LibraryError("This photo is too big for this iPhone.") }
+        c.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+        c.fill(all)
+        c.draw(image, in: all)
+        guard let flat = c.makeImage() else { throw LibraryError("This photo is too big for this iPhone.") }
+        return flat
+    }
+
     private static let line = UIColor(red: 0x49 / 255, green: 0x57 / 255, blue: 0x95 / 255, alpha: 1)
     private static let point = UIColor(red: 0x19 / 255, green: 0xB4 / 255, blue: 1, alpha: 1)
 

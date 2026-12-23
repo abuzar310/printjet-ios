@@ -100,6 +100,26 @@ enum CameraRules {
         return CGRect(x: (area.width - size.width) / 2, y: (area.height - size.height) / 2, width: size.width, height: size.height)
     }
 
+    /// Around one exercise at first, from 0 to 1 of the picture.
+    static let exercise = CGRect(x: 0.1, y: 0.35, width: 0.8, height: 0.25)
+
+    /// [frame], from 0 to 1, pulled at a corner, or moved with [.all]; it stays in the picture and at least [least] in size.
+    static func pulled(_ frame: CGRect, _ grip: Corners.Grip, by: CGSize, least: CGSize) -> CGRect {
+        func within(_ x: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat { max(low, min(high, x)) }
+        guard grip.isCorner else { return frame.offsetBy(dx: within(by.width, -frame.minX, 1 - frame.maxX), dy: within(by.height, -frame.minY, 1 - frame.maxY)) }
+        let left = grip == .topLeft || grip == .bottomLeft, upper = grip == .topLeft || grip == .topRight
+        let l = left ? within(frame.minX + by.width, 0, frame.maxX - least.width) : frame.minX, r = left ? frame.maxX : within(frame.maxX + by.width, frame.minX + least.width, 1)
+        let t = upper ? within(frame.minY + by.height, 0, frame.maxY - least.height) : frame.minY, b = upper ? frame.maxY : within(frame.maxY + by.height, frame.minY + least.height, 1)
+        return CGRect(x: l, y: t, width: r - l, height: b - t)
+    }
+
+    /// What a finger at [at] takes hold of: the nearest corner within 40, or the whole frame from inside. In points, as [frame].
+    static func grip(_ frame: CGRect, at: CGPoint) -> Corners.Grip? {
+        let corners = Corners(frame), near = Corners.Grip.allCases.filter(\.isCorner).map { g in (g, hypot(corners.at(g).x - at.x, corners.at(g).y - at.y)) }.min { $0.1 < $1.1 }
+        if let near, near.1 < 40 { return near.0 }
+        return frame.contains(at) ? .all : nil
+    }
+
     /// What must be free before another photo, with [taken] bytes of photos already: they are copied, and a document is made of them.
     static func needed(_ taken: Int64) -> Int64 { taken * 3 + 50 * 1024 * 1024 }
 

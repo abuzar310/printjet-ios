@@ -60,11 +60,12 @@ final class MathsModel: ObservableObject {
         job.run("Opening") { [self, store] in
             do { try await aside { try store.take(file.url) } } catch { throw Library.isFull(error) ? error : Self.unreadable }
             from = file.current
-            try await show(turns: 0, frame: nil)
+            try await show(turns: 0, frame: nil, seen: file.corners)
         }
     }
 
-    private func show(turns: Int, frame: Corners?) async throws {
+    /// [seen]: the frame in PrintJet's camera, from 0 to 1.
+    private func show(turns: Int, frame: Corners?, seen: Corners? = nil) async throws {
         let store = store
         let image = try await aside {
             guard let image = Self.load(store.photo, turns, Self.shown) else { throw Self.unreadable }
@@ -72,7 +73,7 @@ final class MathsModel: ObservableObject {
         }
         let size = CGSize(width: image.width, height: image.height)
         self.turns = turns
-        self.frame = frame.flatMap { f in f.isSound() && f.all.allSatisfy { $0.x >= -1 && $0.y >= -1 && $0.x <= size.width + 1 && $0.y <= size.height + 1 } ? f : nil } ?? MathsFrame.first(in: size)
+        self.frame = (frame ?? seen?.on(size)).flatMap { f in f.isSound() && f.all.allSatisfy { $0.x >= -1 && $0.y >= -1 && $0.x <= size.width + 1 && $0.y <= size.height + 1 } ? f : nil } ?? MathsFrame.first(in: size)
         picture = UIImage(cgImage: image)
         keep()
     }

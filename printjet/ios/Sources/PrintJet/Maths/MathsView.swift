@@ -16,7 +16,7 @@ struct MathsView: View {
         MathsBody(model: model, job: model.job, source: $source, deleting: $deleting)
             .navigationTitle("Math")
             .navigationBarTitleDisplayMode(.inline)
-            .picksFiles($source, kinds: Tool.maths.takes) { files in if let file = files.first { model.open(file) } }
+            .picksFiles($source, kinds: Tool.maths.takes, mode: .maths) { files in if let file = files.first { model.open(file) } }
             .alert("Delete this solution?", isPresented: $deleting) {
                 Button("Delete", role: .destructive) { model.discard() }
                 Button("Cancel", role: .cancel) {}

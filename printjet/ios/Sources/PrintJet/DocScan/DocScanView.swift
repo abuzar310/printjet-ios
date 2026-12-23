@@ -68,7 +68,7 @@ private struct DocScanDesk: View {
         .toolbar(.hidden, for: .tabBar)
         .navigationBarBackButtonHidden(asksToLeave || model.crop != nil)
         .toolbar { if model.crop == nil { bar } }
-        .interactiveDismissDisabled(!model.pages.isEmpty)
+        .interactiveDismissDisabled(!model.pages.isEmpty || model.isAdding)
         .fullScreenCover(isPresented: $showCamera) { camera }
         .picksFiles($source, kinds: [.picture], many: true) { model.add($0) }
         .sheet(item: $sheet) { which in
@@ -81,7 +81,7 @@ private struct DocScanDesk: View {
             }
             .presentationDetents(which == .size ? [.medium, .large] : [.large])
         }
-        .modifier(DocScanQuestions(model: model, question: $question, cameraBlocked: $cameraBlocked, leave: leave, deletePage: deletePage))
+        .modifier(DocScanQuestions(model: model, question: $question, cameraBlocked: $cameraBlocked, waits: job.isBusy || sheet != nil || source != nil || showCamera, leave: leave, deletePage: deletePage))
         .task { await begin() }
         .onAppear { depth = nav.path.count }
         // Left with Back; a screen on top of this one leaves it as it is.
@@ -106,9 +106,10 @@ private struct DocScanDesk: View {
     private func begin() async {
         guard !started else { return }
         started = true
+        if CameraDemo.isOn { return showCamera = true }
         if DocScanDemo.part != nil { return await demo() }
-        if !start.files.isEmpty { return model.open(start.files) }
-        guard model.pages.isEmpty, ScanSession.cameraAvailable else { return }
+        if !start.files.isEmpty { return model.open(start.files, at: start.page) }
+        guard model.pages.isEmpty, !model.isAdding, ScanSession.cameraAvailable else { return }
         // After the push or sheet has settled: one presentation at a time.
         try? await Task.sleep(for: .milliseconds(400))
         openCamera()
@@ -117,6 +118,8 @@ private struct DocScanDesk: View {
     private var asksToLeave: Bool { model.losesWork && !job.saved }
 
     private func leave() {
+        // A print job or My files doesn't get it afterwards.
+        job.stop()
         if model.editing != nil { model.discard() } else if mode == .append { model.close() }
         dismiss()
     }
@@ -126,21 +129,44 @@ private struct DocScanDesk: View {
         Task { if await DocScanCamera.requestAccess() { showCamera = true } else { (cameraBlocked, _) = (true, model.cameraClosed()) } }
     }
 
+    @ViewBuilder
     private var camera: some View {
-        DocScanCamera(onScan: { scan in
-            showCamera = false
-            model.add(scan)
-        }, onCancel: {
-            showCamera = false
-            model.cameraClosed()
-            // Nothing scanned: back to where Scan document was tapped, once the camera has gone.
-            guard model.pages.isEmpty, model.editing == nil else { return }
-            Task {
-                try? await Task.sleep(for: .milliseconds(450))
-                if model.pages.isEmpty, !model.isBusy { dismiss() }
+        if CameraDemo.isOn || CameraChoice.chosen() == .own {
+            // Another tool can take over only while there is nothing to lose here.
+            CameraScreen(mode: CameraDemo.mode ?? .documents, limit: model.isRetaking ? 1 : CameraShot.most, strip: CameraDemo.isOn || mode == .print && model.pages.isEmpty && model.editing == nil ? CameraMode.here : []) { used, shots in
+                let files = CameraShot.files(shots)
+                if used != .documents, used == .qr || !files.isEmpty {
+                    showCamera = false
+                    model.cameraClosed()
+                    afterCamera { nav.camera(used, files) }
+                } else if files.isEmpty { cancelled() } else {
+                    showCamera = false
+                    model.add(files, camera: true)
+                }
             }
-        })
-        .ignoresSafeArea()
+        } else {
+            DocScanCamera(onScan: { scan in
+                showCamera = false
+                model.add(scan)
+            }, onCancel: cancelled)
+            .ignoresSafeArea()
+        }
+    }
+
+    /// Nothing scanned: back to where Scan document was tapped.
+    private func cancelled() {
+        showCamera = false
+        model.cameraClosed()
+        guard model.pages.isEmpty, model.editing == nil else { return }
+        afterCamera { if model.pages.isEmpty, !model.isBusy { dismiss() } }
+    }
+
+    /// Once the camera has gone from the screen.
+    private func afterCamera(_ then: @escaping () -> Void) {
+        Task {
+            try? await Task.sleep(for: .milliseconds(450))
+            then()
+        }
     }
 
     private func deletePage() {
@@ -176,7 +202,7 @@ private struct DocScanDesk: View {
     @ToolbarContentBuilder
     private var bar: some ToolbarContent {
         if mode == .append {
-            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { if model.pages.isEmpty { leave() } else { question = .leave } } }
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { if model.pages.isEmpty, !model.isAdding { leave() } else { question = .leave } } }
         } else if asksToLeave {
             ToolbarItem(placement: .cancellationAction) { Button { question = .leave } label: { Image(systemName: "chevron.backward") }.tint(.primary).accessibilityLabel("Back") }
         }
@@ -252,6 +278,7 @@ private struct DocScanDesk: View {
     private func printPages() async throws {
         let files = try await model.makePDF(full: false, job)
         guard let file = files.first, let data = try? Data(contentsOf: file, options: .alwaysMapped), let doc = PrintDocument.pdf(data, title: model.editing?.name ?? "Scanned document") else { throw LibraryError("The pages couldn't be made into a PDF.") }
+        try Task.checkCancellation()
         guard mode == .print else {
             state.append(doc)
             return leave()
@@ -377,6 +404,8 @@ private struct DocScanQuestions: ViewModifier {
     @ObservedObject var model: DocScanModel
     @Binding var question: DocScanDesk.Question?
     @Binding var cameraBlocked: Bool
+    /// Something else shows, or the pages are being made into a PDF: the finger is asked about afterwards.
+    var waits: Bool
     var leave: () -> Void
     var deletePage: () -> Void
 
@@ -404,7 +433,7 @@ private struct DocScanQuestions: ViewModifier {
         }
     }
 
-    private var finger: Binding<Bool> { Binding(get: { model.finger != nil && model.crop == nil && !model.isBusy }, set: { _ in }) }
+    private var finger: Binding<Bool> { Binding(get: { model.finger != nil && model.crop == nil && !model.isBusy && !waits && question == nil }, set: { _ in }) }
 
     func body(content: Content) -> some View {
         content

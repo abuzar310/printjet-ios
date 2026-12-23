@@ -86,7 +86,7 @@ final class IdCardModel: ObservableObject {
         job.run("Adding the photo") { [weak self] in
             defer { Self.drop(photo.file) }
             do {
-                let side = try await aside { try IdPictures.take(photo.file.url, into: folder, type, chosen: photo.chosen) }
+                let side = try await aside { try IdPictures.take(photo.file.url, into: folder, type, chosen: photo.chosen, seen: photo.file.corners) }
                 try Task.checkCancellation()
                 self?.desk.add(side, at: photo.at)
             } catch is CancellationError { self?.forget() } catch {
@@ -144,7 +144,7 @@ final class IdCardModel: ObservableObject {
                 if let type, let seen, seen != type { others += 1; continue }
                 let of = type ?? seen ?? .card
                 do {
-                    sides.append(try await aside { try IdPictures.take(file.url, into: folder, of, chosen: true) })
+                    sides.append(try await aside { try IdPictures.take(file.url, into: folder, of, chosen: file.corners == nil, seen: file.corners) })
                     try Task.checkCancellation()
                     type = of
                 } catch is CancellationError { throw CancellationError() } catch { failed += 1 }

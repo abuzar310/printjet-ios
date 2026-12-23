@@ -5,6 +5,8 @@ struct ToolStart: Hashable {
     var tool: Tool
     var part: Shortcut?
     var files: [ToolFile] = []
+    /// The page that was in view, counted from 0.
+    var page = 0
     /// The tile's name, where the tool speaks of itself.
     var title: String { part?.title ?? tool.title }
 }

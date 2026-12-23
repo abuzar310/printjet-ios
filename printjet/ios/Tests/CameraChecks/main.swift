@@ -43,6 +43,17 @@ let wide = CameraRules.frame(.card, CGSize(width: 480, height: 360))!
 check("it stays in a wide picture", wide.minY >= 39.9 && wide.minX >= 39.9)
 check("no frame for a page", CameraRules.frame(.page, size) == nil && CameraRules.frame(.card, CGSize(width: 60, height: 60)) == nil)
 
+let ex = CGRect(x: 0.2, y: 0.4, width: 0.5, height: 0.2), least = CGSize(width: 0.1, height: 0.1)
+func nears(_ what: String, _ a: CGRect, _ l: CGFloat, _ t: CGFloat, _ r: CGFloat, _ b: CGFloat, line: Int = #line) {
+    check("\(what): \(a)", abs(a.minX - l) < 1e-6 && abs(a.minY - t) < 1e-6 && abs(a.maxX - r) < 1e-6 && abs(a.maxY - b) < 1e-6, line: line)
+}
+nears("moved, and it stays inside", CameraRules.pulled(ex, .all, by: CGSize(width: 0.9, height: -0.9), least: least), 0.5, 0, 1, 0.2)
+nears("a corner", CameraRules.pulled(ex, .topLeft, by: CGSize(width: -0.1, height: 0.05), least: least), 0.1, 0.45, 0.7, 0.6)
+nears("never too small", CameraRules.pulled(ex, .bottomRight, by: CGSize(width: -1, height: -1), least: least), 0.2, 0.4, 0.3, 0.5)
+nears("nor outside", CameraRules.pulled(ex, .topRight, by: CGSize(width: 1, height: -1), least: least), 0.2, 0, 1, 0.6)
+let held = CGRect(x: 40, y: 100, width: 300, height: 100)
+check("held", CameraRules.grip(held, at: CGPoint(x: 60, y: 110)) == .topLeft && CameraRules.grip(held, at: CGPoint(x: 190, y: 150)) == .all && CameraRules.grip(held, at: CGPoint(x: 190, y: 20)) == nil)
+
 // MARK: - Steady
 
 func p(_ x: Double, _ y: Double = 240) -> CGPoint { CGPoint(x: x, y: y) }
@@ -242,6 +253,13 @@ let root = FileManager.default.temporaryDirectory.appendingPathComponent(name, i
     await settled { !FileManager.default.fileExists(atPath: dir.path) }
     check("closed: photos are gone, and who asked hears it", got.count == 2 && got[1].isEmpty && !FileManager.default.fileExists(atPath: dir.path))
 
+    (m, dir) = new(.documents, work: work) { got.append($0) }
+    m.take(lens, live: nil, frame: nil)
+    await settled { !m.taking }
+    m.abandon()
+    await settled { !FileManager.default.fileExists(atPath: dir.path) }
+    check("another mode: photos go, and nobody is told", got.count == 2 && m.isClosed && !FileManager.default.fileExists(atPath: dir.path))
+
     lens.holds = true
     (m, dir) = new(.documents, work: work) { got.append($0) }
     m.take(lens, live: nil, frame: nil)
@@ -282,6 +300,9 @@ let root = FileManager.default.temporaryDirectory.appendingPathComponent(name, i
     await settled { !m.finishing }
     check("one that can't be read: it says so and stays open", m.message == "A picture can't be read." && m.shots.count == 1 && m.shots[0].chosen && !m.isClosed && there(dir) == 1)
     check("nothing is left where they came from", there(root) == number - 3 || !FileManager.default.fileExists(atPath: bad.path))
+    m.choose([], missing: 2)
+    await settled { !m.finishing }
+    check("some that couldn't be had", m.message == "2 pictures can't be read." && !m.isClosed)
     m.finish()
     same("then all go", got.last?.count, 1)
 

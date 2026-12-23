@@ -87,14 +87,20 @@ final class MeasureModel: ObservableObject {
     }
 
     func open(_ file: ToolFile, given: Bool = false) {
+        // One that comes late, from iCloud, when another is open already: it would take the points with it.
+        guard photo == nil, !job.isBusy else {
+            if file.doc == nil { try? FileManager.default.removeItem(at: file.url) }
+            return
+        }
         job.run("Opening the photo") { [weak self] in
             // Copies made for this tool go; documents of My files stay.
             defer { if file.doc == nil { try? FileManager.default.removeItem(at: file.url) } }
             let url = file.url
             let (picture, film, found) = try await aside { () -> (CGImage, Double?, Corners?) in
-                guard let picture = ScanImaging.load(url, maxPixels: Self.edge) else { throw LibraryError("This picture can't be read.") }
+                let picture = try MeasureInk.photo(url, maxPixels: Self.edge)
                 return (picture, Self.film(url), Self.find(url, picture))
             }
+            try Task.checkCancellation()
             guard let self else { return }
             let size = CGSize(width: picture.width, height: picture.height)
             photo = Photo(picture: UIImage(cgImage: picture), size: size, lens: MeasurePlane.lens(film: film, photo: size), from: file.doc, given: given)

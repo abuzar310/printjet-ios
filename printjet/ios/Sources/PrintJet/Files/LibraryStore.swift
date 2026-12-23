@@ -649,7 +649,7 @@ final class LibraryStore {
         ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.int64Value ?? 0
     }
 
-    private static func hasScan(_ side: URL?) -> Bool {
+    static func hasScan(_ side: URL?) -> Bool {
         side.map { FileManager.default.fileExists(atPath: $0.appendingPathComponent(scan).path) } ?? false
     }
 }

@@ -441,6 +441,7 @@ final class TranslateModel: ObservableObject {
             try await aside {
                 do { try Data(t.text(original: original).utf8).write(to: to) } catch { throw LibraryError("The text can't be read aloud now. The iPhone may be full.") }
             }
+            try Task.checkCancellation()
             var file = ToolFile(url: to, name: name)
             if isSecret { file.doc = origin.first(where: library.tree.isPrivate) }
             then(file)
@@ -468,7 +469,10 @@ final class TranslateModel: ObservableObject {
 
     /// What Back does then.
     func back() {
-        if work != nil { cancel() } else if desk?.hasBefore == true { desk?.back() } else if desk?.loss != nil { leaving = true }
+        if work != nil { return cancel() }
+        // A file that is still being written: what becomes of the work is asked now, not once that is done.
+        if busy { stop() }
+        if desk?.hasBefore == true { desk?.back() } else if desk?.loss != nil { leaving = true }
     }
 
     /// The tool was left. Back has asked about unsaved work before; who hasn't been asked, as when a

@@ -45,7 +45,7 @@ private struct IdCardScreens: View {
         .background(Color.page)
         .toolbar(.hidden, for: .tabBar)
         .navigationBarTitleDisplayMode(.inline)
-        .picksFiles($source, kinds: [.picture], many: model.room != 1) { model.add($0, chosen: chosen) }
+        .picksFiles($source, kinds: [.picture], many: model.room != 1, mode: model.state.type == .passport ? .passport : .idCard, side: side) { model.add($0, chosen: chosen) }
         .onAppear {
             depth = nav.path.count
             model.open(start)
@@ -78,6 +78,12 @@ private struct IdCardScreens: View {
     private func again(_ at: IdSpot, _ side: IdSide) {
         model.expect(at)
         open(side.chosen ? .photos : .camera)
+    }
+
+    /// What PrintJet's camera says is wanted.
+    private var side: CameraSide? {
+        if model.state.needsBack { return CameraSide(label: "Back", waits: true) }
+        return model.state.both && model.state.pages.isEmpty ? CameraSide(label: "Front") : nil
     }
 
     private func open(_ from: PickSource) {

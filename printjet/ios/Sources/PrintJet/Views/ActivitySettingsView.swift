@@ -89,6 +89,7 @@ struct SettingsView: View {
                     }
                 }
                 FileSettings()
+                CameraSettings()
                 SignatureSettings()
                 TextBackgroundSection()
                 Section {

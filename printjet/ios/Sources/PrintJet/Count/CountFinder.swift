@@ -188,15 +188,22 @@ enum CountFinder {
             places.forEach { taken[$0] = true }
             out.append((CountMark(x: Double(h.x), y: Double(h.y), width: example.width * h.size, height: example.height * h.size, turn: slant(example.turn + p.turn)), h.score))
         }
-        let least = clear(out.map(\.score))
-        return [example] + out.filter { $0.score >= least }.map(\.mark)
+        let least = clear(out.map(\.score)), like = out.filter { $0.score >= least }.map(\.mark)
+        // The rest would be left out without a word.
+        guard like.count < most - 1 else { throw CountSearch.tooMany }
+        return [example] + like
     }
 
     /// If some are much more alike than all others, only those are the same kind of thing: circles among squares.
     private static func clear(_ scores: [Float]) -> Float {
         let s = scores.sorted(by: >)
-        guard s.count > 3, let gap = (2..<s.count - 1).max(by: { s[$0] - s[$0 + 1] < s[$1] - s[$1 + 1] }), s[gap] - s[gap + 1] > 0.12 else { return least }
-        return s[gap]
+        guard s.count > 3 else { return least }
+        var widest: Float = 0, above = least
+        for i in 2..<(s.count - 1) {
+            let gap: Float = s[i] - s[i + 1]
+            if gap > widest { (widest, above) = (gap, s[i]) }
+        }
+        return widest > 0.12 ? above : least
     }
 
     /// The same box with its upper side up again, as far as that goes: turned by no more than a half.

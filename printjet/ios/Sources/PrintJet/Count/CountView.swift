@@ -52,22 +52,25 @@ private struct CountScreens: View {
                 }
                 .id(photo.id)
                 .navigationBarBackButtonHidden(true)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button(action: back) { Image(systemName: "chevron.backward") }.tint(.primary).accessibilityLabel("Back")
-                    }
-                }
+                .toolbar { ToolbarItem(placement: .cancellationAction) { backButton } }
             } else { first }
         }
         .background(Color.page)
         .toolbar(.hidden, for: .tabBar)
         .navigationBarTitleDisplayMode(.inline)
-        .alert(question == .back ? "Go back?" : "Leave this count?", isPresented: Binding(get: { question != nil }, set: { if !$0 { question = nil } }), presenting: question) { what in
-            Button(what == .back ? "Go back" : "Leave", role: .destructive) { if what == .back { _ = model.desk.back() } else { leave() } }
-            Button("Stay", role: .cancel) {}
-        } message: { _ in
-            Text("The marks and the total will be lost.")
-        }
+        .alert(question == .back ? "Go back?" : "Leave this count?", isPresented: asks, presenting: question) { answers($0) } message: { _ in Text("The marks and the total will be lost.") }
+    }
+
+    private var asks: Binding<Bool> { Binding(get: { question != nil }, set: { if !$0 { question = nil } }) }
+
+    private var backButton: some View {
+        Button(action: back) { Image(systemName: "chevron.backward") }.tint(.primary).accessibilityLabel("Back")
+    }
+
+    @ViewBuilder
+    private func answers(_ what: Question) -> some View {
+        Button(what == .back ? "Go back" : "Leave", role: .destructive) { if what == .back { _ = model.desk.back() } else { leave() } }
+        Button("Stay", role: .cancel) {}
     }
 
     private var first: some View {
@@ -110,6 +113,9 @@ private struct CountPhotoScreen: View {
     @State private var sure = false
     @State private var asking = false
     @State private var ticks = 0
+    @Environment(\.accessibilityVoiceOverEnabled) private var speaks
+    /// VoiceOver can't point at a place: its actions move this. The photo's middle at first.
+    @State private var aim: CGPoint?
 
     private enum Way: String, CaseIterable {
         case move, add, remove
@@ -133,13 +139,17 @@ private struct CountPhotoScreen: View {
             .sheet(isPresented: $asking) { CountAskSheet(hasExample: desk.frame != nil) { model.ask($0, $1) } }
             .alert(swept.count == 1 ? "Remove this mark?" : "Remove \(swept.count) marks?", isPresented: $sure) { sweptButtons } message: { Text("The total goes down to \(desk.total - swept.count).") }
             .sensoryFeedback(.selection, trigger: ticks)
-            .onChange(of: desk.step) { _, step in look(step) }
+            // After the picture has got the margin of this step.
+            .onChange(of: desk.step) { _, step in Task { look(step) } }
+            // Another finger may choose this while one still holds a mark, which is then never let go.
+            .onChange(of: way) { dropMark() }
             .onChange(of: desk.marks) { if !sure { swept = [] } }
     }
 
     private var stage: some View {
         VStack(spacing: 0) {
-            Text(tip).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.leading)
+            // Larger, the words would leave little of the photo.
+            Text(tip).font(.subheadline).dynamicTypeSize(...DynamicTypeSize.accessibility1).foregroundStyle(.secondary).multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 4)
@@ -152,7 +162,7 @@ private struct CountPhotoScreen: View {
     }
 
     private var picture: some View {
-        ZoomPicture(picture: photo.picture, label: label, zoom: zoom, size: photo.size, canMove: true, margin: 24, grip: grip, onTap: tap) {
+        ZoomPicture(picture: photo.picture, label: label, zoom: zoom, size: photo.size, canMove: true, margin: desk.step == .frame ? Self.stem + 12 : 24, grip: grip, onTap: tap, doubleTaps: desk.step != .marks || way == .move) {
             Canvas { c, size in draw(c, size) }.accessibilityHidden(true)
         }
         .accessibilityElement(children: .combine)
@@ -262,18 +272,40 @@ private struct CountPhotoScreen: View {
         }
     }
 
-    /// For VoiceOver, which can't point at a place: what is in the middle of the screen.
+    private var pointer: CGPoint { aim ?? CGPoint(x: photo.size.width / 2, y: photo.size.height / 2) }
+
+    private static let ways: [(name: String, x: CGFloat, y: CGFloat)] = [("left", -20, 0), ("right", 20, 0), ("up", 0, -20), ("down", 0, 20)]
+
     @ViewBuilder
     private var actions: some View {
-        let middle = zoom.toPicture(CGPoint(x: zoom.place.frame.width / 2, y: zoom.place.frame.height / 2))
-        switch desk.step {
-        case .tap: Button("Use the thing in the middle") { model.tap(middle) }
-        case .marks:
-            Button("Add a mark in the middle") { model.desk.add(at: middle) }
-            Button("Remove the mark in the middle") { if let i = desk.mark(at: middle, beyond: 20 / zoom.scale) { model.desk.remove([i]) } }
-        default: EmptyView()
+        if desk.step == .frame {
+            ForEach(Self.ways, id: \.name) { way in Button("Frame \(way.name)") { change { $0.moved(CGSize(width: way.x / zoom.scale, height: way.y / zoom.scale), in: photo.size) } } }
+            Button("Wider") { change { resized($0, 1.1, 1) } }
+            Button("Narrower") { change { resized($0, 1 / 1.1, 1) } }
+            Button("Higher") { change { resized($0, 1, 1.1) } }
+            Button("Lower") { change { resized($0, 1, 1 / 1.1) } }
+            Button("Turn clockwise") { change { turned($0, 10) } }
+            Button("Turn anticlockwise") { change { turned($0, -10) } }
+        } else {
+            if desk.step == .tap { Button("Use the thing at the pointer") { model.tap(pointer) } }
+            if desk.step == .marks {
+                Button("Add a mark at the pointer") { model.desk.add(at: pointer) }
+                Button("Remove the mark at the pointer") { if let i = desk.mark(at: pointer, beyond: 20 / zoom.scale) { model.desk.remove([i]) } }
+            }
+            ForEach(Self.ways, id: \.name) { way in Button("Pointer \(way.name)") { push(way.x, way.y) } }
         }
     }
+
+    private func push(_ x: CGFloat, _ y: CGFloat) {
+        let to = CGPoint(x: pointer.x + x / zoom.scale, y: pointer.y + y / zoom.scale)
+        aim = CGPoint(x: min(photo.size.width, max(0, to.x)), y: min(photo.size.height, max(0, to.y)))
+    }
+
+    private func change(_ how: (CountMark) -> CountMark) { if let m = desk.frame { model.desk.setFrame(how(m)) } }
+
+    private func resized(_ m: CountMark, _ wide: Double, _ high: Double) -> CountMark { CountMark(x: m.x, y: m.y, width: m.width * wide, height: m.height * high, turn: m.turn) }
+
+    private func turned(_ m: CountMark, _ degrees: Double) -> CountMark { CountMark(x: m.x, y: m.y, width: m.width, height: m.height, turn: m.turn + degrees * .pi / 180) }
 
     private var grip: ZoomGrip? {
         if desk.step == .frame { return ZoomGrip(takes: takeFrame, moves: moveFrame, ends: { held = nil }) }
@@ -310,10 +342,7 @@ private struct CountPhotoScreen: View {
     private func inPhoto(_ way: CGSize) -> CGSize { CGSize(width: way.width / zoom.scale, height: way.height / zoom.scale) }
 
     /// Where the handle for turning is: over the middle of the upper side.
-    private func turner(_ m: CountMark) -> CGPoint {
-        let c = m.corners.map(zoom.toScreen), top = CGPoint(x: (c[0].x + c[1].x) / 2, y: (c[0].y + c[1].y) / 2)
-        return CGPoint(x: top.x + sin(m.turn) * Self.stem, y: top.y - cos(m.turn) * Self.stem)
-    }
+    private func turner(_ m: CountMark) -> CGPoint { zoom.toScreen(m.handle(Self.stem / zoom.scale)) }
 
     private func takeFrame(_ p: CGPoint) -> Bool {
         guard let m = desk.frame, !job.isBusy else { return false }
@@ -353,9 +382,10 @@ private struct CountPhotoScreen: View {
     private func look(_ step: CountDesk.Step) {
         way = .move
         swept = []
-        guard step == .frame, let m = desk.frame, zoom.scale > 0 else { return zoom.reset() }
+        zoom.reset()
+        guard step == .frame, let m = desk.frame, desk.step == step else { return }
         let frame = zoom.place.frame
-        zoom.by(max(1, 110 / (min(m.width, m.height) * zoom.scale)), around: zoom.toScreen(m.center))
+        zoom.by(m.closeUp(in: frame, scale: zoom.scale, stem: Self.stem + 12), around: zoom.toScreen(m.center))
         let now = zoom.toScreen(m.center)
         zoom.by(1, around: .zero, pan: CGPoint(x: frame.width / 2 - now.x, y: frame.height / 2 - now.y))
     }
@@ -363,17 +393,19 @@ private struct CountPhotoScreen: View {
     // MARK: Drawing
 
     private func draw(_ c: GraphicsContext, _ size: CGSize) {
+        if speaks, desk.step == .tap { cross(c) }
         if desk.step == .frame, let m = desk.frame {
-            let handle = turner(m), top = zoom.toScreen(CGPoint(x: (m.corners[0].x + m.corners[1].x) / 2, y: (m.corners[0].y + m.corners[1].y) / 2))
+            let handle = turner(m), top = zoom.toScreen(m.handle(0))
             twice(c, Path { $0.addLines([top, handle]) }, 4, 2)
             twice(c, outline(m, zoom.toScreen), 4, 2)
             for p in m.corners.map(zoom.toScreen) { dot(c, p, 8) }
             dot(c, handle, 11)
-            c.draw(Image(systemName: "arrow.clockwise").renderingMode(.template), in: CGRect(x: handle.x - 6, y: handle.y - 7, width: 12, height: 13))
+            c.draw(Text(Image(systemName: "arrow.clockwise")).font(.system(size: 11, weight: .bold)).foregroundStyle(Color.brand), at: handle)
             if case .corner(let i, _) = held { magnify(c, size, m.corners[i]) }
         }
         guard desk.step == .marks else { return }
         marks(c, zoom.toScreen, zoom.scale)
+        if speaks { cross(c) }
         if case .mark(let i) = held, desk.marks.indices.contains(i) { magnify(c, size, desk.marks[i].center) }
     }
 
@@ -396,6 +428,15 @@ private struct CountPhotoScreen: View {
                 c.fill(circle(at, 3), with: .color(red ? .red : Color(uiColor: CountInk.blue)))
             }
         }
+    }
+
+    /// VoiceOver's pointer, for those who see it as well.
+    private func cross(_ c: GraphicsContext) {
+        let at = zoom.toScreen(pointer)
+        var path = Path()
+        path.addLines([CGPoint(x: at.x - 12, y: at.y), CGPoint(x: at.x + 12, y: at.y)])
+        path.addLines([CGPoint(x: at.x, y: at.y - 12), CGPoint(x: at.x, y: at.y + 12)])
+        twice(c, path, 4, 2)
     }
 
     private func outline(_ m: CountMark, _ place: (CGPoint) -> CGPoint) -> Path {

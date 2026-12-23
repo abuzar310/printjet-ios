@@ -53,11 +53,22 @@ struct CountMark: Codable, Equatable {
     /// Its [corner] pulled by [way]: the one across stays where it is. No side gets shorter than [least], unless it was.
     func pulled(_ corner: Int, by way: CGSize, least: Double, in size: CGSize) -> CountMark {
         let c = cos(turn), s = sin(turn), sx = corner == 1 || corner == 2 ? 1.0 : -1.0, sy = corner >= 2 ? 1.0 : -1.0
-        let from = corners[corner], to = CGPoint(x: min(max(0, from.x + way.width), size.width), y: min(max(0, from.y + way.height), size.height))
-        let dx = to.x - from.x, dy = to.y - from.y
+        // Only the middle has to be on the photo, so a corner can be beside it already: it may stay there, but goes no further out.
+        let from = corners[corner]
+        let dx = min(max(min(0, from.x), from.x + way.width), max(size.width, from.x)) - from.x
+        let dy = min(max(min(0, from.y), from.y + way.height), max(size.height, from.y)) - from.y
         let w = max(min(least, width), width + sx * (dx * c + dy * s)), h = max(min(least, height), height + sy * (-dx * s + dy * c))
         let middle = out(sx * (w - width) / 2, sy * (h - height) / 2)
         return CountMark(x: middle.x, y: middle.y, width: w, height: h, turn: turn)
+    }
+
+    /// Where it is held to be turned: over the middle of its upper side, [stem] off.
+    func handle(_ stem: Double) -> CGPoint { out(0, -height / 2 - stem) }
+
+    /// How much a photo that is fitted at [scale] is enlarged to hold its corners: its short side gets [short] points, if all of it and its handle still show in [frame].
+    func closeUp(in frame: CGSize, scale: Double, short: Double = 110, stem: Double) -> Double {
+        let least = max(1, min(width, height) * scale), most = max(1, max(width, height) * scale), room = min(frame.width, frame.height) * 0.9 - 2 * stem
+        return max(1, min(short / least, room / most))
     }
 
     /// Turned so that its upper side looks to [p]. Near level and upright it snaps there.

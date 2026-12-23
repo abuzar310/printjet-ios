@@ -8,7 +8,7 @@ out="${TMPDIR:-/tmp}/printjet-count-checks"
 s=Sources/PrintJet
 grep -q '^struct LibraryError' $s/Files/LibraryStore.swift
 printf 'import Foundation\nstruct LibraryError: LocalizedError {\n    var errorDescription: String?\n    init(_ text: String) { errorDescription = text }\n}\n' > "$out-error.swift"
-swiftc -O -swift-version 5 -o "$out" $s/Count/CountMark.swift $s/Count/CountFinder.swift $s/Count/CountAsk.swift $s/Count/CountDesk.swift $s/AI/JSON.swift "$out-error.swift" \
+swiftc -O -swift-version 5 -o "$out" $s/Count/CountMark.swift $s/Count/CountFinder.swift $s/Count/CountAsk.swift $s/Count/CountDesk.swift $s/AI/JSON.swift $s/Tools/ZoomPlace.swift "$out-error.swift" \
   Tests/CountChecks/CountPhotos.swift Tests/CountChecks/main.swift
 if [ -n "$1" ]; then exec "$out" "$1"; fi
 pids= bad=0

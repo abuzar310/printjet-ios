@@ -71,7 +71,7 @@ enum CameraMode: String, CaseIterable, Identifiable {
         case .receipt: "Show the whole receipt."
         case .area: "Show all of it, with a sheet or a card of known size beside it."
         case .count: "Show all the things to count."
-        case .maths: "Show the whole exercise."
+        case .maths: "Put the frame around one exercise."
         case .qr, .photo: ""
         }
     }

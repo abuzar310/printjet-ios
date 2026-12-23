@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import VisionKit
 
@@ -25,7 +26,7 @@ final class DocScanModel: ObservableObject {
         var source: Source
         /// The document of My files it is from.
         var doc: Doc?
-        /// The paper in it, if it is known already, in the upright picture's pixels.
+        /// The paper in it, if it is known already, from 0 to 1 of the upright picture.
         var corners: Corners?
     }
 
@@ -64,6 +65,9 @@ final class DocScanModel: ObservableObject {
     /// Photos just added in which no fingers were looked for yet: that waits for the crop.
     private var unsearched: [String] = []
     private var adding = 0
+    /// It was left while its pages were a document's or for a print job: what comes later has no place any more.
+    private var refuses = false
+    private var others: AnyCancellable?
     private var work: Task<Void, Never>?
     private var searching: Task<Void, Never>?
     /// Goes up when the tool is left or another document is opened: what was begun before is another matter then.
@@ -105,7 +109,21 @@ final class DocScanModel: ObservableObject {
         new = forJob || DemoMode.isOn ? ScanPageStore(ToolFolder.new().appending(path: LibraryStore.scan, directoryHint: .isDirectory)) : Self.kept
         store = new
         show()
+        if new.adding > 0 { busy = Self.addingText }
+        // Pages that still come from the time before, or from the other tab.
+        others = NotificationCenter.default.publisher(for: Self.came, object: new).sink { [weak self] _ in MainActor.assumeIsolated { self?.someCame() } }
     }
+
+    private static let came = Notification.Name("PrintJetScanPagesCame"), addingText = "Adding pages"
+
+    private func someCame() {
+        guard store === new, adding == 0 else { return }
+        show()
+        if busy == nil, new.adding > 0 { busy = Self.addingText } else if busy == Self.addingText, new.adding == 0 { busy = nil }
+    }
+
+    /// Pages are on their way into what shows.
+    var isAdding: Bool { adding > 0 || store.adding > 0 }
 
     /// The pages as they are now.
     private func show() {
@@ -137,16 +155,16 @@ final class DocScanModel: ObservableObject {
     var isChanged: Bool { editing != nil && pages != before }
 
     /// Leaving now would lose something.
-    var losesWork: Bool { isChanged || editing == nil && !pages.isEmpty && (isPrivate || isForJob) || crop?.isChanged == true }
+    var losesWork: Bool { isChanged || isAdding && (editing != nil || isForJob || isPrivate) || editing == nil && !pages.isEmpty && (isPrivate || isForJob) || crop?.isChanged == true }
 
     /// The name of the document made now.
     var name: String { editing.map { Library.shared[$0.id]?.name ?? $0.name } ?? DocNames.next(in: Library.shared.tree.docs) }
 
     /// Pictures become pages; a scan from My files opens with its pages, at the one with this number.
     func open(_ files: [ToolFile], at: Int = 0) {
+        if let doc = files.first?.current, files.count == 1, doc.scanned { return edit(doc, at) }
         // Another tab may have changed the pages of the new scan meanwhile.
         show()
-        if let doc = files.first?.current, files.count == 1, doc.scanned { return edit(doc, at) }
         let pictures = files.filter { $0.kind == .picture }
         if pictures.count < files.count { message = "Only scans have pages that can be edited here. Use Edit PDF or Pages for this file." }
         add(pictures)
@@ -154,7 +172,8 @@ final class DocScanModel: ObservableObject {
 
     private func edit(_ doc: Doc, _ at: Int) {
         guard doc.id != editing?.id else { return }
-        busy = "Opening the pages"
+        // Those of the new scan aren't this document's.
+        (busy, pages, current) = ("Opening the pages", [], nil)
         let now = visit, folder = Self.folder(of: doc), from = Library.shared.store.side(of: doc).appending(path: LibraryStore.scan, directoryHint: .isDirectory)
         // Changes from last time that were neither saved nor given up, if the document is still as it was.
         let isSame = (UserDefaults.standard.object(forKey: Self.stamp(doc)) as? Double).map { abs($0 - doc.changed.timeIntervalSince1970) < 0.01 } == true
@@ -188,6 +207,7 @@ final class DocScanModel: ObservableObject {
 
     /// Back to the new scan's pages.
     private func endEditing() {
+        refuses = true
         editing = nil
         before = []
         read = [:]
@@ -216,6 +236,7 @@ final class DocScanModel: ObservableObject {
      */
     func close() {
         visit += 1
+        refuses = refuses || isForJob
         work?.cancel()
         searching?.cancel()
         (work, searching, crop, panel, offer, finger, message, retaking) = (nil, nil, nil, nil, nil, nil, nil, nil)
@@ -243,6 +264,8 @@ final class DocScanModel: ObservableObject {
         return true
     }
 
+    var isRetaking: Bool { retaking != nil }
+
     /// The camera came back without pages, or didn't open.
     func cameraClosed() { retaking = nil }
 
@@ -253,10 +276,15 @@ final class DocScanModel: ObservableObject {
         add((0..<scan.pageCount).map { Incoming(source: .scan(scan, $0)) }, findPaper: false, instead: instead)
     }
 
-    /// Photos and pictures of My files.
-    func add(_ files: [ToolFile]) {
+    /// Photos and pictures of My files, or with [camera] what PrintJet's own camera took.
+    func add(_ files: [ToolFile], camera: Bool = false) {
+        let instead = camera ? retaking : nil
         retaking = nil
-        add(files.map { Incoming(source: .file($0.url, take: $0.doc == nil), doc: $0.current) }, findPaper: true, instead: nil)
+        // Photos can still arrive from iCloud when the scan they were for is closed.
+        guard !refuses else { return files.filter { $0.doc == nil }.forEach { try? FileManager.default.removeItem(at: $0.url) } }
+        // It can be changed in the camera too.
+        if camera { quality = habits.quality }
+        add(files.map { Incoming(source: .file($0.url, take: $0.doc == nil), doc: $0.current, corners: $0.corners) }, findPaper: true, instead: instead)
     }
 
     /// Takes pictures in, one after the other, with the filter and size chosen last. With [findPaper] the
@@ -265,7 +293,8 @@ final class DocScanModel: ObservableObject {
         guard !all.isEmpty else { return }
         let store = store, now = visit, dir = store.dir, tree = Library.shared.tree, size = habits.size ?? Self.usualSize, filter = habits.filter
         adding += 1
-        busy = "Adding pages"
+        store.adding += 1
+        busy = Self.addingText
         Task {
             var added: [String] = [], without: Set<String> = []
             // The first takes the old page's place, and only once it is there.
@@ -279,14 +308,19 @@ final class DocScanModel: ObservableObject {
                 page.size = size
                 page.from = one.doc.map { [$0.id] } ?? []
                 page.isPrivate = one.doc.map(tree.isPrivate) ?? false
+                // Left meanwhile: what is private, or was for a print job, isn't kept.
+                if now != visit, page.isPrivate || isForJob { try? FileManager.default.removeItem(at: page.url); continue }
                 store.add(page, at: place.map { $0 + added.count })
                 added.append(page.id)
                 if findPaper, made?.found == false { without.insert(page.id) }
                 if store === self.store { show() }
+                NotificationCenter.default.post(name: Self.came, object: store)
             }
             if let instead, !added.isEmpty { store.remove([instead]) }
             adding -= 1
-            if now == visit || adding == 0 && busy == "Adding pages" { busy = nil }
+            store.adding -= 1
+            NotificationCenter.default.post(name: Self.came, object: store)
+            if now == visit || adding == 0 && busy == Self.addingText { busy = nil }
             guard now == visit, store === self.store else { return }
             offer = nil
             show()
@@ -312,7 +346,8 @@ final class DocScanModel: ObservableObject {
             page = try ScanImaging.bring(url, take: take, into: dir)
         }
         if let known = one.corners, let size = ScanImaging.size(page.url) {
-            page.corners = known.stored(page.turn, in: page.turn % 180 == 0 ? size : CGSize(width: size.height, height: size.width))
+            let shown = page.turn % 180 == 0 ? size : CGSize(width: size.height, height: size.width)
+            page.corners = known.on(shown).stored(page.turn, in: shown)
         } else if findPaper { page.corners = ScanImaging.paper(in: page) }
         page.look = ScanHabits().newLook(filter, colourful: filter != .auto || ScanImaging.isColourful(page))
         return (page, page.corners != nil)

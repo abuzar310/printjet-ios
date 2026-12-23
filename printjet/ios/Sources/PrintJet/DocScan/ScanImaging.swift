@@ -377,7 +377,14 @@ enum ScanImaging {
     private static func paged(_ page: DocScanPage, _ facts: Facts, _ quality: ScanQuality, _ file: URL) throws -> PdfPicture? {
         func jpeg(_ url: URL) throws -> PdfPicture? {
             let data = try Data(contentsOf: url, options: .alwaysMapped)
-            return PdfShrinker.jpegSize(data).map { PdfPicture(data: ScanPlan.withoutNotes(data), isJpeg: true, width: $0.0, height: $0.1, parts: $0.2) }
+            var bare = ScanPlan.withoutNotes(data)
+            if bare.count != data.count {
+                // Back to the disk with it, for the same reason.
+                let to = file.deletingLastPathComponent().appendingPathComponent("bare-" + url.lastPathComponent)
+                try bare.write(to: to, options: .atomic)
+                bare = try Data(contentsOf: to, options: .alwaysMapped)
+            }
+            return PdfShrinker.jpegSize(data).map { PdfPicture(data: bare, isJpeg: true, width: $0.0, height: $0.1, parts: $0.2) }
         }
         let how = ScanPlan.making(page, file: facts.size, quality: quality, fits: facts.fits)
         if how.untouched, let own = try jpeg(page.url) { return own }

@@ -9,12 +9,12 @@ enum IdPictures {
     private static let findEdge = 1000, readEdge = 2000
     static let previewDpi = 150.0
 
-    /// Keeps [photo] in [folder], upright and without what the camera wrote into it, such as the place, and finds the card in it.
-    static func take(_ photo: URL, into folder: URL, _ type: IdType, chosen: Bool) throws -> IdSide {
+    /// [seen]: where PrintJet's camera saw it, from 0 to 1. Keeps [photo] in [folder], upright and without what the camera wrote into it, such as the place, and finds the card in it.
+    static func take(_ photo: URL, into folder: URL, _ type: IdType, chosen: Bool, seen: Corners? = nil) throws -> IdSide {
         guard let read = ScanImaging.load(photo, maxPixels: keptEdge) else { throw LibraryError("This picture can't be read.") }
         let size = CGSize(width: read.width, height: read.height), to = folder.appendingPathComponent(UUID().uuidString + ".jpg")
         try drawn(size) { UIImage(cgImage: read).draw(in: CGRect(origin: .zero, size: size)) }.write(to: to, options: .atomic)
-        return IdSide(file: to, size: size, corners: IdSide.corners(in: size, type) { find(to, size) }, chosen: chosen)
+        return IdSide(file: to, size: size, corners: IdSide.corners(in: size, type) { seen?.on(size) ?? find(to, size) }, chosen: chosen)
     }
 
     /// A JPEG of [size] pixels in ordinary colours, on white.
