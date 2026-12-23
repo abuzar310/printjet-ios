@@ -13,7 +13,7 @@ final class PrintDocument {
 
     enum Page {
         /// With what was put on it afterwards: signatures, filled-in fields, drawings.
-        case pdf(CGPDFPage, marks: [PDFAnnotation])
+        case pdf(CGPDFPage, turn: Int, marks: [PDFAnnotation])
         case image(PhotoSource)
     }
 
@@ -49,11 +49,11 @@ final class PrintDocument {
         guard doc.pageCount > 0 else { return nil }
         let pages = (0..<doc.pageCount).compactMap { i -> Page? in
             guard let page = doc.page(at: i), let ref = page.pageRef else { return nil }
-            let marks = page.annotations.filter(prints)
-            // PDFKit turns a mark by its page's rotation when it draws it, and drawPage has turned
-            // the page already. Only this copy of the document changes; the file and [ref] don't.
+            let marks = page.annotations.filter(prints), turn = rotation(ref)
+            // PDFKit turns a mark by its page's rotation when it draws it, and drawPage turns the page
+            // already. [ref] forgets its turn with it, so that was read before; the file doesn't change.
             if !marks.isEmpty { page.rotation = 0 }
-            return .pdf(ref, marks: marks)
+            return .pdf(ref, turn: turn, marks: marks)
         }
         return pages.isEmpty ? nil : PrintDocument(title: title, pages: pages, owners: [doc])
     }
@@ -235,9 +235,9 @@ final class PrintDocument {
         func size(_ index: Int) -> CGSize {
             guard pages.indices.contains(index) else { return CGSize(width: 1, height: 1) }
             switch pages[index] {
-            case .pdf(let page, _):
+            case .pdf(let page, let turn, _):
                 let box = PrintDocument.shown(page)
-                return PrintDocument.rotation(page) % 180 == 0 ? box.size : CGSize(width: box.height, height: box.width)
+                return turn % 180 == 0 ? box.size : CGSize(width: box.height, height: box.width)
             case .image(let photo):
                 return photo.pixelSize
             }
@@ -339,6 +339,9 @@ final class PrintDocument {
 
             let rect: CGRect
             switch options.scaling {
+            // An ID card keeps its size to the millimetre, whatever the printer's margins.
+            case .fit where options.layout == .single && isRealSize(p.item) && IdLayout.prints(content, in: area.size):
+                rect = CGRect(x: area.midX - content.width / 2, y: area.midY - content.height / 2, width: content.width, height: content.height)
             case .stretch:
                 rect = area
             case .fit, .crop:
@@ -355,6 +358,18 @@ final class PrintDocument {
             cg.restoreGState()
         }
 
+        /// Whether page [index] is from a PDF that says it has to be printed at its own size (Cards/IdPdf.swift).
+        private func isRealSize(_ index: Int) -> Bool {
+            guard pages.indices.contains(index), case .pdf(let page, _, _) = pages[index] else { return false }
+            PrintDocument.pdfLock.lock()
+            defer { PrintDocument.pdfLock.unlock() }
+            guard let document = page.document, let catalog = document.catalog else { return false }
+            var on: CGPDFBoolean = 0, count: CGPDFInteger = 0
+            guard CGPDFDictionaryGetBoolean(catalog, IdPdf.mark, &on), on != 0 else { return false }
+            // PrintJet for Android doesn't say how many.
+            return !CGPDFDictionaryGetInteger(catalog, IdPdf.pages, &count) || count == document.numberOfPages
+        }
+
         /// Draws page [index] filling [rect], turned 90° when [rotate].
         private func drawPage(_ index: Int, in rect: CGRect, rotate: Bool, cg: CGContext, photos: PhotoDrawing) {
             guard pages.indices.contains(index) else { return }
@@ -367,9 +382,8 @@ final class PrintDocument {
             switch pages[index] {
             case .image(let photo):
                 photos.draw(photo, in: r, cg: cg)
-            case .pdf(let page, let marks):
+            case .pdf(let page, let turn, let marks):
                 let box = PrintDocument.shown(page)
-                let turn = PrintDocument.rotation(page)
                 let shown = turn % 180 == 0 ? box.size : CGSize(width: box.height, height: box.width)
                 // PDF space is y-up: flip into r, scale the shown page to it, apply the page's
                 // own /Rotate (clockwise), then move what shows of it to the origin.

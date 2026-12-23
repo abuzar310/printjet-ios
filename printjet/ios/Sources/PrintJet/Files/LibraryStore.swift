@@ -64,6 +64,8 @@ final class LibraryStore {
 
     /// In a document's side folder: the pages of a scan.
     static let scan = "scan"
+    /// Also there: what was read from its receipts (ReceiptPages.swift).
+    static let receipts = "receipt.json"
     private static let sideName = "side"
 
     /// The Safe is a folder without an entry of its own: its documents have this as their folder.
@@ -184,9 +186,12 @@ final class LibraryStore {
      Puts [file] in the place of a document's file; its name, folder and everything else stay, but
      for what [set] changes. [side] becomes its side folder; without it the old one goes. Nil if the
      document is gone.
+
+     [pages] says for each page of [file] which of the old ones it is, nil for one from elsewhere: what
+     was read from receipts goes with them. Left out, they are the same ones, as long as there are as many.
      */
     @discardableResult
-    func replace(_ id: String, with file: URL, side: URL? = nil, set: (inout Doc) -> Void = { _ in }) throws -> Doc? {
+    func replace(_ id: String, with file: URL, side: URL? = nil, pages: [Int?]? = nil, set: (inout Doc) -> Void = { _ in }) throws -> Doc? {
         // The file as it was, until the list is written too. A copy: the document always has its file, whenever PrintJet is closed.
         let before = dir.appendingPathComponent("\(id).before.part", isDirectory: true)
         try? fm.removeItem(at: before)
@@ -198,13 +203,16 @@ final class LibraryStore {
             let part = self.part(id)
             try? fm.removeItem(at: part)
             undo.append { [fm] in try? fm.removeItem(at: part) }
+            let count = pagesIn(file)
             try write(part) { to in
                 try fm.copyItem(at: file, to: to.appendingPathComponent("file"))
-                if let side, fm.fileExists(atPath: side.path) { try fm.copyItem(at: side, to: to.appendingPathComponent(Self.sideName, isDirectory: true)) }
+                let new = to.appendingPathComponent(Self.sideName, isDirectory: true)
+                if let side, fm.fileExists(atPath: side.path) { try fm.copyItem(at: side, to: new) }
+                if pages != nil || Self.isSame(old.pages, count) { try Self.follow(self.side(of: old), to: new, pages) }
             }
             var new = old
             new.size = Self.size(file)
-            new.pages = pagesIn(file)
+            new.pages = count
             new.changed = Date()
             new.scanned = Self.hasScan(side)
             set(&new)
@@ -315,6 +323,45 @@ final class LibraryStore {
         guard docs.contains(where: { $0.id == doc.id && $0.changed == doc.changed }) else { return }
         try fm.createDirectory(at: side(of: doc), withIntermediateDirectories: true)
         try write(side(of: doc))
+    }
+
+    // MARK: - What was read from receipts
+
+    /// Takes what was read from the receipts of [from] along to a document made from it: [pages] as for
+    /// `replace`. Left out, nothing goes along if there are more or fewer pages.
+    func follow(_ from: Doc, to: Doc, pages: [Int?]? = nil) throws {
+        guard fm.fileExists(atPath: side(of: from).appendingPathComponent(Self.receipts).path), pages != nil || Self.isSame(from.pages, to.pages) else { return }
+        try beside(to) { try Self.follow(side(of: from), to: $0, pages) }
+    }
+
+    /// Whether a file with [new] pages has those of one with [old], if nobody says anything else. 0: a password hides how many there are.
+    private static func isSame(_ old: Int, _ new: Int) -> Bool { old == new || old == 0 || new == 0 }
+
+    /// From one side folder to another. What is there already stays. A document that no receipt goes
+    /// along to doesn't become one with receipts by this.
+    private static func follow(_ from: URL, to: URL, _ pages: [Int?]?) throws {
+        typealias Page = [String: Any]
+        func read(_ side: URL) -> [Page]? {
+            guard let data = try? Data(contentsOf: side.appendingPathComponent(receipts)) else { return nil }
+            return ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["pages"] as? [Page] ?? []
+        }
+        func number(_ p: Page) -> Int { p["page"] as? Int ?? -1 }
+        guard let old = read(from) else { return }
+        let own = read(to)
+        var all = own ?? []
+        if let pages {
+            let found = old.filter { $0["receipt"] is Page }.map(number)
+            // None at all: it is from the Receipts tool, so any page may be one that isn't read yet.
+            if own == nil, !pages.contains(where: { $0.map { found.isEmpty || found.contains($0) } == true }) { return }
+            for (i, was) in pages.enumerated() where !all.contains(where: { number($0) == i }) {
+                guard let was, var page = old.first(where: { number($0) == was }) else { continue }
+                page["page"] = i
+                all.append(page)
+            }
+            all.sort { number($0) < number($1) }
+        } else if own == nil { all = old } else { return }
+        try FileManager.default.createDirectory(at: to, withIntermediateDirectories: true)
+        try JSONSerialization.data(withJSONObject: ["pages": all]).write(to: to.appendingPathComponent(receipts), options: .atomic)
     }
 
     /// Into the bin: they can be brought back until they are deleted.

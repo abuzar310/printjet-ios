@@ -156,8 +156,6 @@ struct FilesView: View {
             }
             .padding(.vertical, 4)
         }
-        // From the edge of the list to the edge of the screen.
-        .scrollClipDisabled()
     }
 
     @ViewBuilder
