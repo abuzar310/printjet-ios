@@ -215,7 +215,7 @@ final class PdfShrinker {
     private func shrink(_ n: Int, _ place: Placed, _ level: CompressLevel, _ scan: Bool, _ pack: Pack) {
         let entry = pdf[n], dict = entry.dict
         func value(_ key: String) -> PdfEntry? { dict[key].map { pdf[$0] } }
-        guard let stream = entry.stream, let w = value("Width")?.object.int, let h = value("Height")?.object.int, w > 0, h > 0, w * h < 200_000_000,
+        guard let stream = entry.stream, let w = value("Width")?.object.int, let h = value("Height")?.object.int, (1..<1_000_000).contains(w), (1..<1_000_000).contains(h), w * h < 200_000_000,
               value("ImageMask")?.object != .bool(true), value("BitsPerComponent")?.object.int == 8 else { return }
         // One colour stands for "nothing here", or was already mixed with what is behind: numbers that mustn't change.
         if let mask = value("Mask"), mask.stream == nil, mask.object.array != nil { return }

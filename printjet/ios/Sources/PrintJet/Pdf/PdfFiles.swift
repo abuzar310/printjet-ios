@@ -7,9 +7,10 @@ struct OpenPdf: Identifiable {
     var name: String
     var doc: PDFDocument
     var from: Doc?
-    /// It was opened with a password.
-    var hadPassword = false
+    /// What was typed to open it; empty if it needs none.
+    var password = ""
 
+    var hadPassword: Bool { !password.isEmpty }
     var pages: Int { doc.pageCount }
 }
 
@@ -44,7 +45,7 @@ final class PdfFiles: ObservableObject {
                 if doc.isEncrypted, doc.permissionsStatus != .owner, !(doc.allowsDocumentChanges && doc.allowsDocumentAssembly) {
                     throw LibraryError("The owner of “\(file.name)” doesn't allow changing it.")
                 }
-                let open = OpenPdf(name: file.name, doc: doc, from: file.doc, hadPassword: !password.isEmpty)
+                let open = OpenPdf(name: file.name, doc: doc, from: file.doc, password: password)
                 if single { files = [open] } else { files.append(open) }
             } catch let needs as LockedPdf {
                 wrong = needs.wrong
