@@ -82,7 +82,8 @@ final class Seer: @unchecked Sendable {
         var n = 0
         change { asked += 1; now += 1; most = max(most, now); n = asked }
         defer { change { now -= 1 } }
-        try await Task.sleep(nanoseconds: 2_000_000)
+        // While the ninth fails, the three before it are still being answered, and all others wait for their turn.
+        try await Task.sleep(nanoseconds: broken == 9 && 6...8 ~= n ? 300_000_000 : 2_000_000)
         if n == broken { throw LibraryError("No connection.") }
         let k = min(1, 2000 / max(seen.width, seen.height)), sent = CGSize(width: (seen.width * k).rounded(), height: (seen.height * k).rounded())
         let here = things.compactMap { t -> CGRect? in let i = t.intersection(seen); return i.isNull || i.width * i.height < t.width * t.height * 0.1 ? nil : i }
@@ -115,7 +116,7 @@ part("rest") {
                 // Each thing has one mark around all of it.
                 let whole = things.allSatisfy { t in found.contains { abs($0.minX - t.minX) < 14 && abs($0.maxX - t.maxX) < 14 && abs($0.minY - t.minY) < 14 && abs($0.maxY - t.maxY) < 14 } }
                 later("\(what): \(found.count) marks for \(things.count), whole \(whole), \(seer.asked) questions, \(seer.most) at once", found.count == things.count && whole && seer.most <= 4 && (questions == nil || questions == seer.asked), line: line)
-                later("\(what): in order", zip(found, found.dropFirst()).allSatisfy { ($0.minY, $0.minX) <= ($1.minY, $1.minX) }, line: line)
+                later("\(what): in order", CountOrder.inOrder(found) { $0 } == found, line: line)
             } catch { later("\(what): \(error)", false, line: line) }
         }
         func grid(_ across: Int, _ down: Int, _ w: Double, _ h: Double) -> [CGRect] {
@@ -140,9 +141,24 @@ part("rest") {
         let broken = Seer(grid(36, 25, 80, 80), broken: 7)
         do { _ = try await broken.count(photo); later("a piece that fails", false) } catch { later("a piece that fails: \(error)", (error as? LibraryError)?.errorDescription == "No connection.") }
         later("and the others are stopped: \(broken.asked) of 21", broken.asked < 21)
+        var most = 0
+        for _ in 0..<60 {
+            let one = Seer(grid(36, 25, 80, 80), broken: 9)
+            do { _ = try await one.count(photo); most = 99 } catch { most = max(most, (error as? LibraryError)?.errorDescription == "No connection." ? one.asked : 98) }
+        }
+        later("nobody asks once one has failed, and why is told: \(most) questions", most == 9)
         let parts = Seer(grid(14, 11, 150, 150))
         _ = try? await parts.count(photo)
         later("the parts are told: \(parts.parts)", parts.parts.first == "0/4" && parts.parts.last == "4/4")
+        // Many at once, and pieces that are split again: it only goes on.
+        var back = 0
+        for _ in 0..<40 {
+            let many = Seer(grid(36, 25, 80, 80))
+            _ = try? await many.count(photo)
+            let far = many.parts.map { p in p.split(separator: "/").compactMap { Double($0) } }.map { $0[0] / $0[1] }
+            if far.last != 1 || !zip(far, far.dropFirst()).allSatisfy({ $0 < $1 }) { back += 1 }
+        }
+        later("never backwards: \(back) of 40 counts", back == 0)
         let slow = Task { try await Seer(grid(36, 25, 80, 80)).count(photo) }
         try? await Task.sleep(nanoseconds: 5_000_000)
         slow.cancel()
@@ -268,6 +284,18 @@ part("rest") {
     var steps = 0
     while desk.canUndo { desk.undo(); steps += 1 }
     same("a hundred steps", steps, 100)
+
+    // The numbers run as one reads.
+    func order(_ boxes: [(Double, Double, Double)]) -> [Int] { CountOrder.inOrder(Array(boxes.enumerated())) { CGRect(x: $0.element.0, y: $0.element.1, width: $0.element.2, height: $0.element.2) }.map(\.offset) }
+    same("a row that isn't level", order([(0, 30, 100), (150, 10, 100), (300, 45, 100), (450, 0, 100)]), [0, 1, 2, 3])
+    same("two rows, mixed up", order([(300, 160, 100), (150, 20, 100), (0, 150, 100), (0, 0, 100), (300, 30, 100), (150, 130, 100)]), [3, 1, 4, 2, 5, 0])
+    same("small ones beside a large one", order([(300, 60, 60), (0, 0, 180), (200, 60, 60)]), [1, 2, 0])
+    same("a large one beside three rows is in the middle one", order([(0, 0, 300), (320, 10, 60), (320, 120, 60), (320, 230, 60)]), [1, 0, 2, 3])
+    same("by half and more below each other: two rows", order([(200, 0, 100), (0, 60, 100)]), [0, 1])
+    same("nothing", order([]), [])
+    // The made-up coins of the demo, as they lie on its table.
+    let coins = (0..<23).map { i in (Double(210 + (i % 4) * 350 + i * 37 % 60), Double(180 + (i / 4) * 285 + i * 53 % 50), Double([92, 104, 116][i % 3])) }
+    same("the demo's coins", order(coins.map { ($0.0 - $0.2, $0.1 - $0.2, 2 * $0.2) }), Array(0..<23))
 
     // The page.
     for paper in CountPage.Paper.allCases { for lying in [false, true] { for photo in [CGSize(width: 4000, height: 3000), CGSize(width: 900, height: 3000), CGSize(width: 3000, height: 500)] { for total in [0, 24, 1234] {

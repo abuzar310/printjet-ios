@@ -251,6 +251,7 @@ private struct DocScanDesk: View {
                       model.close()
                   }) {
             VStack(spacing: 0) {
+                if let message = model.message { ScanNote(message) { model.message = nil }.padding([.horizontal, .top], 8) }
                 pager
                 place
                 Divider()
@@ -269,7 +270,7 @@ private struct DocScanDesk: View {
 
     private var keeping: Keeping {
         let model = model
-        return Keeping(from: model.sources, kind: .scans, replaces: Library.shared[model.editing?.id], side: { model.side }, pages: { model.order }, set: { doc in
+        return Keeping(from: model.sources, kind: .scans, replaces: Library.shared[model.editing?.id], version: model.editing?.changed, side: { model.side }, pages: { model.order }, set: { doc in
             // Its pages can be edited again only if they lie beside it.
             doc.scanned = MainActor.assumeIsolated { model.side != nil }
         })
@@ -279,6 +280,7 @@ private struct DocScanDesk: View {
         let files = try await model.makePDF(full: false, job)
         guard let file = files.first, let data = try? Data(contentsOf: file, options: .alwaysMapped), let doc = PrintDocument.pdf(data, title: model.editing?.name ?? "Scanned document") else { throw LibraryError("The pages couldn't be made into a PDF.") }
         try Task.checkCancellation()
+        doc.isPrivate = model.isPrivate
         guard mode == .print else {
             state.append(doc)
             return leave()
@@ -301,7 +303,7 @@ private struct DocScanDesk: View {
             }
         }
         .tabViewStyle(.page(indexDisplayMode: .never))
-        .overlay(alignment: .top) { notes }
+        .overlay(alignment: .top) { if let busy = model.busy { ScanBusy(busy, stop: model.canStop ? { model.stop() } : nil).padding(8) } }
     }
 
     /// The page as it is to show now.
@@ -311,40 +313,50 @@ private struct DocScanDesk: View {
         return strength.map { s in page.with { $0.look.strength = s } } ?? page
     }
 
-    private var notes: some View {
-        VStack(spacing: 8) {
-            if let busy = model.busy {
-                HStack(spacing: 12) {
-                    ProgressView()
-                    Text("\(busy)…").font(.subheadline.weight(.semibold))
-                    if model.canStop { Button("Stop") { model.stop() }.font(.subheadline.weight(.semibold)).frame(minWidth: 44, minHeight: 44) }
-                }
-                .padding(.horizontal, 16)
-                .frame(minHeight: 44)
-                .background(.regularMaterial, in: Capsule())
-            }
-            if let message = model.message { ScanNote(message) { model.message = nil } }
-            if offered, model.offer != nil, !model.isBusy {
-                Button { question = .all } label: { Label("Apply to all", systemImage: "square.on.square").frame(minHeight: 28) }
-                    .buttonStyle(.borderedProminent)
-                    .buttonBorderShape(.capsule)
-            }
-        }
-        .padding(8)
-    }
-
+    /// Below the pages: on them it would cover what stands at the top.
     private var place: some View {
         let i = model.pages.firstIndex { $0.id == model.current } ?? 0
-        return HStack {
-            Text("Page \(i + 1) of \(model.pages.count)").font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary)
-            Spacer()
-            if model.pages.count > 1 {
-                Button { sheet = .order } label: { Label("Order", systemImage: "arrow.up.arrow.down").font(.subheadline.weight(.semibold)).frame(minHeight: 44) }
-                    .disabled(model.isBusy)
+        let page = Text("Page \(i + 1) of \(model.pages.count)").font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                page
+                Spacer(minLength: 0)
+                applyToAll
+                order
+            }
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    page
+                    Spacer(minLength: 0)
+                    order
+                }
+                applyToAll
             }
         }
         .padding(.horizontal, 16)
         .frame(minHeight: 44)
+    }
+
+    @ViewBuilder
+    private var applyToAll: some View {
+        if offered, model.offer != nil, !model.isBusy {
+            Button { question = .all } label: { Label("Apply to all", systemImage: "square.on.square").font(.subheadline.weight(.semibold)).lineLimit(1) }
+                .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
+                // As high as a finger needs it.
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+                .transition(.opacity)
+        }
+    }
+
+    @ViewBuilder
+    private var order: some View {
+        if model.pages.count > 1 {
+            Button { sheet = .order } label: { Label("Order", systemImage: "arrow.up.arrow.down").font(.subheadline.weight(.semibold)).lineLimit(1).frame(minHeight: 44) }
+                .disabled(model.isBusy)
+        }
     }
 
     private var tools: some View {
@@ -427,7 +439,7 @@ private struct DocScanQuestions: ViewModifier {
         case .leaveCrop: "The new crop isn't saved."
         case .all: "Every page of this scan gets this change."
         case .revert: "It is taken back on all pages of this scan. Filters, crops, turns and sizes stay."
-        case .delete: model.editing != nil && model.pages.count == 1 ? "This is its only page. The document goes to the bin." : "This page and its picture are removed from the scan."
+        case .delete: model.editing != nil && model.pages.count == 1 ? FilePrefs.bin ? "This is its only page. The document goes to the bin." : "This is its only page. The document is deleted for good." : "This page and its picture are removed from the scan."
         case .clear: "The pages and their pictures are removed from this scan. Documents in My files stay."
         case nil: ""
         }
@@ -478,10 +490,17 @@ extension ScanPaperSize {
 /// The system share sheet.
 struct ScanShareSheet: UIViewControllerRepresentable {
     var items: [Any]
+    /// Counts as pages that needed no paper (Eco/); not a certificate or a signature.
+    var paper = true
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
+        let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        sheet.completionWithItemsHandler = { [items, paper] activity, done, _, _ in if paper { Eco.shared.shared(activity, done, items) } }
+        context.coordinator.began(items.compactMap { $0 as? URL })
+        return sheet
     }
 
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+    func makeCoordinator() -> GivenAway { GivenAway() }
+    static func dismantleUIViewController(_ controller: UIActivityViewController, coordinator: GivenAway) { coordinator.ended() }
 }

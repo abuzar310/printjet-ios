@@ -11,6 +11,8 @@ final class ToolJob: ObservableObject {
     /// What was made is kept, in My files or elsewhere: nothing is lost by leaving.
     @Published var saved = false
     private var task: Task<Void, Never>?
+    /// How many of all tools are at work.
+    private(set) static var running = 0
 
     var isBusy: Bool { doing != nil }
 
@@ -20,8 +22,14 @@ final class ToolJob: ObservableObject {
         doing = what
         progress = nil
         problem = nil
+        let began = Date()
+        Self.running += 1
         task = Task {
-            do { try await work() } catch is CancellationError {} catch { problem = Self.sentence(error) }
+            defer { Self.running -= 1 }
+            var stopped = false
+            do { try await work() } catch is CancellationError { stopped = true } catch { problem = Self.sentence(error) }
+            // Said by a notification if the user went elsewhere meanwhile.
+            if !stopped, FinishedWords.matters(what), Date().timeIntervalSince(began) > 3 { Reminders.shared.ended(FinishedWords.job(what, failed: problem != nil)) }
             doing = nil
             progress = nil
         }
@@ -30,7 +38,8 @@ final class ToolJob: ObservableObject {
     func stop() { task?.cancel() }
 
     /// How far it is, from 0 to 1; from wherever the work is done.
-    nonisolated func far(_ part: Double) { Task { @MainActor in if isBusy { progress = part } } }
+    /// The main queue keeps their order, whatever each was told from; tasks needn't.
+    nonisolated func far(_ part: Double) { DispatchQueue.main.async { MainActor.assumeIsolated { if self.isBusy { self.progress = part } } } }
 
     static func sentence(_ error: any Error) -> String {
         if let known = error as? LibraryError { return known.errorDescription ?? "" }
@@ -53,6 +62,8 @@ struct Keeping {
     var kind: AutoFolder?
     /// The document whose place the new file can take.
     var replaces: Doc?
+    /// Which version of it is open (Doc.changed), if that is known: another tool may change it meanwhile.
+    var version: Date?
     /// What is asked before that, if something goes with it.
     var lost: String?
     /// What My files keeps beside that document still fits the new file, as its pages look the same: it stays.
@@ -61,8 +72,36 @@ struct Keeping {
     var side: @MainActor () -> URL? = { nil }
     /// Which page of the document it replaces each new page is (LibraryStore.replace); asked once it is made.
     var pages: @MainActor () -> [Int?]? = { nil }
+    /// The new file has the pages of the one document it is made from ([pages] says which): what was read from its receipts goes along to a new document, too.
+    var samePages = false
+    /// Those of the new pages that say something else now, or stand another way; asked once it is made. The text already read of the others goes along. Nil: of none.
+    var anew: (@MainActor () -> Set<Int>)?
     /// Notes something about the new documents, such as that they are signed.
     var set: (inout Doc) -> Void = { _ in }
+
+    /// The one document it is made from, as long as it is still the version that is open.
+    @MainActor
+    var source: Doc? {
+        guard let id = replaces?.id ?? (from.count == 1 ? from[0].id : nil), let doc = Library.shared[id] else { return nil }
+        return isStale(doc) ? nil : doc
+    }
+
+    /// What lies beside the one new document: what the tool gives, or what still fits of what lay beside the old one.
+    @MainActor
+    func beside(replacing: Bool) -> URL? {
+        if let own = side() { return own }
+        guard let anew, let doc = source else { return nil }
+        return Library.shared.store.handOver(doc, pages: pages(), anew: anew(), replacing: replacing, in: ToolFolder.new())
+    }
+
+    /// My files has its own copy of [beside]; a tool sees to its own.
+    @MainActor
+    func drop(_ beside: URL?) { if anew != nil, let beside { try? FileManager.default.removeItem(at: beside.deletingLastPathComponent()) } }
+
+    static let stale = "This document was changed after you opened it here, and that change is lost."
+
+    /// Whether the document has another file now ([now]) than the one that is open.
+    func isStale(_ now: Doc?) -> Bool { version.flatMap { version in now.map { $0.changed != version } } == true }
 }
 
 /// What a tool does before there is anything to save, in place of the buttons that save it.
@@ -119,7 +158,7 @@ struct ToolFrame<Content: View>: View {
             Button("Replace") { replace() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text(keeping.lost ?? "")
+            Text(lost ?? "")
         }
         .sheet(item: $sharing) { ScanShareSheet(items: $0.urls).ignoresSafeArea().presentationDetents([.medium, .large]) }
         .sheet(item: $saving) { FileSaver(files: $0.urls) { job.saved = true }.ignoresSafeArea() }
@@ -159,19 +198,22 @@ struct ToolFrame<Content: View>: View {
         .animation(.default, value: job.doing)
     }
 
+    /// What goes when the new file takes the document's place.
+    private var lost: String? { keeping.isStale(Library.shared[keeping.replaces?.id]) ? [Keeping.stale, keeping.lost].compactMap { $0 }.joined(separator: " ") : keeping.lost }
+
     @ViewBuilder
     private var buttons: some View {
         Button { start { sharing = MadeFiles(urls: $0) } } label: { Image(systemName: "square.and.arrow.up").frame(minHeight: 24) }
             .secondaryActionStyle()
             .accessibilityLabel("Share")
         if canPrint {
-            Button { if let prints { job.run(doing, prints) } else { start { if let file = $0.first { WebText.shared.handle(file, state: state) } } } } label: { Image(systemName: "printer").frame(minHeight: 24) }
+            Button { if let prints { job.run(doing, prints) } else { start { if let file = $0.first { WebText.shared.handle(file, state: state, secret: isSecret, made: true) } } } } label: { Image(systemName: "printer").frame(minHeight: 24) }
                 .secondaryActionStyle()
                 .accessibilityLabel("Print")
         }
         Menu {
             if let doc = keeping.replaces {
-                Button { if keeping.lost == nil { replace() } else { asking = true } } label: { Label("Replace “\(doc.name)”", systemImage: "arrow.triangle.2.circlepath") }
+                Button { if lost == nil { replace() } else { asking = true } } label: { Label("Replace “\(doc.name)”", systemImage: "arrow.triangle.2.circlepath") }
             }
             Button { start(keep) } label: { Label(keeping.replaces == nil ? "In My files" : "In My files, as a new file", systemImage: "folder") }
             Button { start { saving = MadeFiles(urls: $0) } } label: { Label("To the Files app", systemImage: "square.and.arrow.down") }
@@ -182,6 +224,12 @@ struct ToolFrame<Content: View>: View {
     }
 
     // MARK: - What becomes of the new files
+
+    /// Made from a private document: its name isn't told to the printer. Nil: the name decides.
+    private var isSecret: Bool? {
+        let library = Library.shared
+        return keeping.from.contains { library.tree.isPrivate(library[$0.id] ?? $0) } ? true : nil
+    }
 
     private func start(_ then: @escaping @MainActor ([URL]) throws -> Void) {
         job.run(doing) {
@@ -195,23 +243,32 @@ struct ToolFrame<Content: View>: View {
         let library = Library.shared
         let near = keeping.from.contains { library[$0.id].map { !library.tree.isBinned($0) } == true }
         let folder = near ? try library.place(for: .converted, from: keeping.from) : try keeping.kind.flatMap { try library.place(for: $0) }
-        let docs = try library.change { try $0.add(files.map { NewDoc($0, side: files.count == 1 ? keeping.side() : nil, take: true) }, to: folder, from: keeping.from, set: keeping.set) }
+        let source = keeping.samePages && files.count == 1 ? keeping.source : nil, side = files.count == 1 ? keeping.beside(replacing: false) : nil
+        defer { keeping.drop(side) }
+        let docs = try library.change { try $0.add(files.map { NewDoc($0, side: side, take: true) }, to: folder, from: keeping.from, set: keeping.set) }
+        if let source { library.attempt { try $0.follow(source, to: docs[0], pages: keeping.pages()) } }
         job.saved = true
+        // Something new, not made from a document that is there already.
+        if !near, keeping.kind == .scans { for doc in docs { ScanInsights.shared.start(doc) } }
         onKept(docs)
-        if docs.count == 1 { nav.replace(with: .doc(docs[0].id)) } else { withAnimation { made = docs } }
+        if docs.count == 1 { nav.replace(with: .doc(docs[0].id), depth: depth) } else { withAnimation { made = docs } }
     }
 
     private func replace() {
         guard let doc = keeping.replaces else { return }
+        // The version the user was asked about: another may come while the file is made.
+        let asked = Library.shared[doc.id]?.changed
         start { files in
             guard let file = files.first else { return }
-            let new = try Library.shared.change { try $0.replace(doc.id, with: file, side: keeping.keepsBeside ? $0.side(of: doc) : keeping.side(), pages: keeping.pages(), set: keeping.set) }
+            let side = keeping.keepsBeside ? nil : keeping.beside(replacing: true)
+            defer { keeping.drop(side) }
+            let new = try Library.shared.change { try $0.takePlace(of: doc.id, with: file, opened: keeping.version, asked: asked, keepsBeside: keeping.keepsBeside, side: side, pages: keeping.pages(), set: keeping.set) }
             guard let new else { throw LibraryError("This document is gone. Save it as a new one.") }
             // My files has its own copy.
             try? FileManager.default.removeItem(at: file)
             job.saved = true
             onKept([new])
-            if !nav.back(to: .doc(new.id)) { nav.replace(with: .doc(new.id)) }
+            if !nav.back(to: .doc(new.id), depth: depth) { nav.replace(with: .doc(new.id), depth: depth) }
         }
     }
 
@@ -229,20 +286,29 @@ struct MadeFiles: Identifiable {
 /// The iPhone's own screen for saving files somewhere in the Files app.
 struct FileSaver: UIViewControllerRepresentable {
     var files: [URL]
+    /// Of the documents they were made from, if that is known, for the pages saved.
+    var pages = 0
     var onSaved: () -> Void = {}
 
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
         let picker = UIDocumentPickerViewController(forExporting: files, asCopy: true)
         picker.delegate = context.coordinator
+        context.coordinator.given.began(files)
         return picker
     }
 
     func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {}
+    static func dismantleUIViewController(_ controller: UIDocumentPickerViewController, coordinator: Coordinator) { coordinator.given.ended() }
 
-    func makeCoordinator() -> Coordinator { Coordinator(onSaved) }
+    func makeCoordinator() -> Coordinator { Coordinator {
+            Eco.shared.left(files, pages: pages)
+            onSaved()
+        }
+    }
 
     final class Coordinator: NSObject, UIDocumentPickerDelegate {
         let onSaved: () -> Void
+        let given = GivenAway()
         init(_ onSaved: @escaping () -> Void) { self.onSaved = onSaved }
         func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { onSaved() }
     }

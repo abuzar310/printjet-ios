@@ -226,7 +226,7 @@ final class DocScanModel: ObservableObject {
     /// The document goes, as its only page was deleted. It is in the bin, with that page.
     func deleteDocument() {
         guard let doc = editing else { return }
-        Library.shared.delete([doc])
+        Library.shared.delete([doc], forGood: !FilePrefs.bin)
         discard()
     }
 
@@ -295,7 +295,10 @@ final class DocScanModel: ObservableObject {
         adding += 1
         store.adding += 1
         busy = Self.addingText
+        // It goes on when the scan is left.
+        let copies = ToolCopies.hold(all.compactMap { if case .file(let url, _) = $0.source { url } else { nil } })
         Task {
+            defer { withExtendedLifetime(copies) {} }
             var added: [String] = [], without: Set<String> = []
             // The first takes the old page's place, and only once it is there.
             let place = instead.flatMap { id in store.pages.firstIndex { $0.id == id } }

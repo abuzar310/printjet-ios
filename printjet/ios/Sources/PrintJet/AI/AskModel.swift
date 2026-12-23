@@ -55,7 +55,9 @@ final class AskModel: ObservableObject {
     /// The document that goes with the next question.
     @Published private(set) var attached: Attached?
     /// A PDF that waits for its password.
-    @Published private(set) var locked: ToolFile?
+    @Published private(set) var locked: ToolFile? { didSet { lockedCopy = locked.map { .hold([$0.url]) } } }
+    /// It still waits when the screen was left.
+    private var lockedCopy: ToolCopies?
     @Published private(set) var wrongPassword = false
     /// False while a private document, or one opened with a password, is in the chat: it goes when the chat is left.
     @Published private(set) var kept = true
@@ -105,7 +107,7 @@ final class AskModel: ObservableObject {
         values.isExcludedFromBackup = true
         try? folder.setResourceValues(values)
         store.clearUp(startedAt: Date())
-        history = store.list()
+        history = listed
     }
 
     func say(_ text: String?, _ fix: AskFix? = nil) {
@@ -209,13 +211,25 @@ final class AskModel: ObservableObject {
     /// Deletes [chats], but for the one that is open.
     func delete(_ chats: [SavedChat]) {
         chats.filter { $0.dir != chat }.forEach { store.delete($0.dir) }
-        history = store.list()
+        history = listed
+    }
+
+    /// Other documents are private now. Those in [gone] were deleted for good: the chats about them have
+    /// a copy, and go too.
+    func changed(gone: Set<String>) {
+        if gone.isEmpty { history = listed } else { delete(store.list().filter { $0.from.contains(where: gone.contains) }) }
     }
 
     /// The chats about the same document as the open one.
     var aboutThis: [SavedChat] {
         let ids = Set(documents.flatMap(\.from)), marks = Set(documents.compactMap(\.mark))
         return history.filter { $0.from.contains(where: ids.contains) || $0.marks.contains(where: marks.contains) }
+    }
+
+    /// Without the chats about a document that is private by now. They are kept, and shown again once it isn't.
+    private var listed: [SavedChat] {
+        let tree = library.tree
+        return store.list().filter { chat in !chat.from.contains { tree[$0].map(tree.isPrivate) == true } }
     }
 
     // MARK: - What isn't sent yet
@@ -262,12 +276,21 @@ final class AskModel: ObservableObject {
     func attach(_ files: [ToolFile]) {
         choosing = false
         guard !files.isEmpty else { return }
-        load { dir in try await Self.read(files, in: dir, password: "") }
+        read(files)
     }
 
     func unlock(_ password: String) {
         guard let file = locked else { return }
-        load { dir in try await Self.read([file], in: dir, password: password) }
+        read([file], password: password)
+    }
+
+    /// Goes on when the screen is left.
+    private func read(_ files: [ToolFile], password: String = "") {
+        let copies = ToolCopies.hold(files.map(\.url))
+        load { dir in
+            defer { withExtendedLifetime(copies) {} }
+            return try await Self.read(files, in: dir, password: password)
+        }
     }
 
     func skipLocked() {
@@ -726,7 +749,7 @@ final class AskModel: ObservableObject {
     private func keep(_ dir: URL, _ title: String, asked: Bool = true) -> Bool {
         guard kept else { return true }
         do { try store.write(dir, title: title, turns: turns, asked: asked) } catch { return false }
-        history = store.list()
+        history = listed
         return true
     }
 
@@ -805,7 +828,7 @@ final class AskModel: ObservableObject {
         input = ""
         try? store.write(dir, draft: draft)
         store.tidy(dir)
-        history = store.list()
+        history = listed
     }
 
     // MARK: - What to do with an answer or the document afterwards
@@ -821,7 +844,9 @@ final class AskModel: ObservableObject {
 
     /// Which of the tools offered after the first answer can work on [doc].
     func tools(_ doc: Attached) -> [Tool] {
-        [Tool.sign, .edit, .text, .convert].filter { tool in tool.isHere && (!doc.isText || inLibrary(doc).map { tool.takes.contains($0.kind) } == true) }
+        // Only the document itself takes its PIN along: a copy of some private pages would be saved in the open.
+        let isPrivate = !doc.from.isEmpty && (doc.secret || doc.from.contains { library[$0].map(library.tree.isPrivate) == true })
+        return [Tool.sign, .edit, .text, .convert].filter { tool in tool.isHere && (!doc.isText && !isPrivate || inLibrary(doc).map { tool.takes.contains($0.kind) } == true) }
     }
 
     /// The document for [tool]: the one in My files, so that it can be replaced there, or a copy under its own name.

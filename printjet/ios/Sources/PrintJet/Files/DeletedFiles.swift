@@ -45,6 +45,9 @@ final class DeletedFiles: ObservableObject {
         }
     }
 
+    /// Closes the notice about documents whose place was closed, such as the Safe.
+    func forget(_ which: (String) -> Bool) { if gone?.ids.contains(where: which) == true { gone = nil } }
+
     func undo() {
         guard let gone else { return }
         self.gone = nil
@@ -57,7 +60,6 @@ final class DeletedFiles: ObservableObject {
             guard FilePrefs.bin, BinReminder.isDue(Library.shared.tree.bin(of: nil)), await ScreenRoom.wait() else { return }
             let bin = Library.shared.tree.bin(of: nil)
             guard question == nil, !ScreenRoom.printing, FilePrefs.bin, BinReminder.isDue(bin) else { return }
-            BinReminder.asked()
             question = .reminder(bin.count)
         }
     }
@@ -105,8 +107,12 @@ private struct DeletedNotice: ViewModifier {
                     // Once more: everything in the bin is deleted with it.
                     Button("Use no bin", role: .destructive) { Task { if await ScreenRoom.wait() { turningOff = true } } }
                 case .reminder:
-                    Button("Empty", role: .destructive) { DeletedFiles.empty() }
-                    Button("Keep", role: .cancel) {}
+                    // Counted once it is answered: something may have come in front of it.
+                    Button("Empty", role: .destructive) {
+                        BinReminder.asked()
+                        DeletedFiles.empty()
+                    }
+                    Button("Keep", role: .cancel) { BinReminder.asked() }
                 }
             } message: { question in
                 switch question {

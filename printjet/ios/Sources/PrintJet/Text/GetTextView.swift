@@ -15,11 +15,11 @@ private struct TextSteps: View {
     @ObservedObject var job: ToolJob
     @EnvironmentObject private var nav: Navigator
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
     @State private var page = 0
     @State private var looking = false
     @State private var choosing = false
     @State private var chosen: TextLanguages?
-    @State private var password = ""
     /// How many screens were open with this one on top; 0 before it was.
     @State private var depth = 0
 
@@ -41,27 +41,17 @@ private struct TextSteps: View {
                 TextLanguagesView(languages: model.languages) { chosen = $0 }.themedPresentation()
             }
             .modifier(TextQuestions(model: model, job: job, isCovered: looking))
-            .alert("Enter password", isPresented: Binding(get: { model.locked != nil }, set: { _ in }), presenting: model.locked) { _ in
-                SecureField("Password", text: $password)
-                Button("Open") {
-                    let typed = password
-                    password = ""
-                    // After the alert has gone: a wrong password shows it again.
-                    Task { model.unlock(typed) }
-                }
-                Button("Cancel", role: .cancel) {
-                    password = ""
-                    model.skipLocked()
-                }
-            } message: { Text($0.wrong ? "That password doesn't open “\($0.file.name)”. Try again." : "“\($0.file.name)” is locked.") }
             .onAppear {
                 guard depth == 0 else { return }
                 depth = nav.path.count
-                if !start.files.isEmpty { model.open(start.files) }
+                page = start.page
+                if !start.files.isEmpty { model.open(start.files) } else { model.offerDraft() }
                 if DemoMode.screen == "tool-text-languages" { choosing = true }
             }
             // Left with Back; a screen on top of this one leaves it at work.
             .onDisappear { if nav.path.count < depth { model.close() } }
+            // iOS may close PrintJet any time now.
+            .onChange(of: phase) { _, now in if now == .background { model.keepDraft(now: true) } }
             .task(id: model.work != nil) { if model.work != nil, let screen = DemoMode.screen { looking = model.demo(screen) } }
     }
 
@@ -101,7 +91,10 @@ private struct TextSteps: View {
             guard !converted.saved else { return model.dropConverted() }
             model.question = TextQuestion(title: "Discard the converted pages?", text: "They weren’t saved. The text itself stays.", yes: "Discard", no: "Keep them", loses: true) { model.dropConverted() }
         } else if let lost = model.loses {
-            model.question = TextQuestion(title: "Leave without saving?", text: lost, yes: "Leave", no: "Stay", loses: true) { dismiss() }
+            model.question = TextQuestion(title: "Leave without saving?", text: lost, yes: "Leave", no: "Stay", loses: true) {
+                model.forgetDraft()
+                dismiss()
+            }
         } else { dismiss() }
     }
 }
@@ -112,16 +105,21 @@ struct TextQuestions: ViewModifier {
     @ObservedObject var job: ToolJob
     var isCovered = false
 
+    // Each on a view of its own: two alerts on one hide each other.
     func body(content: Content) -> some View {
         content
-            .alert(model.question?.title ?? "", isPresented: Binding(get: { model.question != nil }, set: { if !$0 { model.question = nil } }), presenting: model.question) { q in
-                // After the alert has gone: one question can lead to the next.
-                Button(q.yes, role: q.loses ? .destructive : nil) { Task { q.act() } }
-                Button(q.no, role: .cancel) {}
-            } message: { Text($0.text) }
-            .alert("That didn't work", isPresented: Binding(get: { job.problem != nil && !isCovered }, set: { if !$0 { job.problem = nil } })) {
-                Button("OK", role: .cancel) {}
-            } message: { Text(job.problem ?? "") }
+            .asks(model.passwordAsker)
+            .background {
+                Color.clear.alert(model.question?.title ?? "", isPresented: Binding(get: { model.question != nil }, set: { if !$0 { model.question = nil } }), presenting: model.question) { q in
+                    Button(q.yes, role: q.loses ? .destructive : nil) { Task { q.act() } }
+                    Button(q.no, role: .cancel) { if let other = q.otherwise { Task { other() } } }
+                } message: { Text($0.text) }
+            }
+            .background {
+                Color.clear.alert("That didn't work", isPresented: Binding(get: { job.problem != nil && !isCovered }, set: { if !$0 { job.problem = nil } })) {
+                    Button("OK", role: .cancel) {}
+                } message: { Text(job.problem ?? "") }
+            }
     }
 }
 

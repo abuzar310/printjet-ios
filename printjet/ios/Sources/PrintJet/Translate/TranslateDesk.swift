@@ -43,6 +43,8 @@ struct TranslateDesk: Codable, Equatable {
     var from: [String] = []
     /// One that was saved before was opened: the changed one can take its place.
     var reopened = false
+    /// Its file as it was then (Doc.changed): if another tool changes that meanwhile, nothing takes its place.
+    var version: Date?
     /// Photos that may be nowhere else.
     var taken = false
     /// The file that Save and Share make.
@@ -133,8 +135,9 @@ struct TranslateDesk: Codable, Equatable {
     mutating func settle() -> Bool {
         guard let a = now else { return true }
         now = nil
-        attempt = nil
         let done = a.pieces.contains { !$0.isOpen && !$0.text.allSatisfy(\.isWhitespace) }, whole = !a.pieces.contains(where: \.isOpen)
+        // One into another language can still be finished.
+        if let old = attempt, old.to == a.to, done || old.ai == a.ai { attempt = nil }
         if whole, !done {
             step = .languages
             return false
@@ -216,7 +219,7 @@ struct TranslateDesk: Codable, Equatable {
     mutating func editText(_ i: Int, _ text: String) {
         guard shown.pieces.indices.contains(i), shown.pieces[i].text != text else { return }
         // An unfinished translation of the same parts gets the new text too: only this part is done again.
-        if let a = attempt, a.ai == readByAI, a.pieces.count == shown.pieces.count {
+        if let a = attempt, a.ai == readByAI, a.pieces.map(\.page) == shown.pieces.map(\.page) {
             attempt?.pieces[i].text = text
             attempt?.pieces[i].typed = true
         }
@@ -242,8 +245,8 @@ struct TranslateDesk: Codable, Equatable {
     // MARK: - Opening
 
     /// A saved translation, opened again.
-    static func again(_ text: TranslatedText, from doc: String, as format: TranslateFormat) -> TranslateDesk {
-        var desk = TranslateDesk(step: .result, shown: text, from: [doc], reopened: true, format: format)
+    static func again(_ text: TranslatedText, from doc: String, version: Date? = nil, as format: TranslateFormat) -> TranslateDesk {
+        var desk = TranslateDesk(step: .result, shown: text, from: [doc], reopened: true, version: version, format: format)
         desk.kept = desk.content
         desk.chosen = text.language
         return desk

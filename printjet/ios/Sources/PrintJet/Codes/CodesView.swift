@@ -245,8 +245,8 @@ private struct CodeCard: View {
         .padding(.top, 16)
         .padding(.bottom, 8)
         .frame(maxWidth: 480)
-        .background(Color.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .shadow(color: .black.opacity(0.25), radius: 8, y: 2)
+        // The shape alone throws the shadow: on the card, each word and symbol would throw one too.
+        .background { RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.card).shadow(color: .black.opacity(0.25), radius: 8, y: 2) }
         .frame(maxHeight: most, alignment: .bottom)
         .task(id: copied) {
             guard copied > 0 else { return }
@@ -282,7 +282,7 @@ private struct CodeCard: View {
         for link in CodeLinks.find(text) {
             guard let from = AttributedString.Index(link.place.lowerBound, within: out), let to = AttributedString.Index(link.place.upperBound, within: out), let url = URL(string: link.url) else { continue }
             out[from..<to].link = url
-            out[from..<to].underlineStyle = Text.LineStyle.single
+            out[from..<to].swiftUI.underlineStyle = .single
         }
         return out
     }

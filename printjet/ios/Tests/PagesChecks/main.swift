@@ -162,6 +162,7 @@ do {
     same("after more pages the next that is left", e.next(to: 4, without: [4, 1]), 5)
     same("after the last the one before it", e.next(to: 3, without: [3, 5]), 1)
     same("nothing is left", edit(1).next(to: 1, without: [1]), nil)
+    same("those that stand another way", e.changed, [1])
     same("which pages they were", edit(3, 1).order(in: edit(1, 2, 3)), [2, 0])
 }
 
@@ -603,6 +604,27 @@ do {
 }
 
 do {
+    // PDFKit writes PDFs with a password, and may leave out what it doesn't know of a page.
+    var e = try opened(words("left-out", "alpha", "bravo"))
+    e.numbers = PagesNumbers()
+    e.footer = footer("Größe \"A\"\n漢字 %PrintJet end")
+    e.pages[1].back = .plain(Argb(0xFF5E9D33))
+    let whole = try saved(e, "left-out-in")
+    for asOne in [false, true] {
+        let p = try PdfRaw(whole)
+        for page in p.pages() {
+            p[page.number].dict["PrintJetPages"] = nil
+            if asOne { p[page.number].dict["Contents"] = .ref(p.add(p.packed([:], p.content(page.dict)!))) }
+        }
+        let again = try opened(written(p, "left-out-\(asOne)"))
+        same("the note is found where the drawings are\(asOne ? ", also if all of a page is one text" : "")", [again.numbers?.note, again.footer?.note], [e.numbers?.note, e.footer?.note])
+        same("the paper, too", again.pages.map(\.back), e.pages.map(\.back))
+        check("and all of it comes off", try !all(again.base).contains("PJStamp") && !all(again.base).contains("漢字"))
+        same("so new numbers don't lie over old ones", try texts(saved(again, "left-out-new-\(asOne)")).map(\.count), try texts(whole).map(\.count))
+    }
+}
+
+do {
     let p = try PdfRaw(words("odd", "alpha", "bravo", "charlie")), pages = p.pages().map(\.number)
     p[pages[1]].dict["Type"] = nil
     p[pages[0]].dict["CropBox"] = .array([.int(0), .int(0), .int(0), .int(0)])
@@ -629,6 +651,60 @@ do {
     all.pages.append(plan)
     let places = try shown(saved(all, "picture-added"))
     same("added, and cut", places.map { [Int($0.shown.width), Int($0.shown.height)] }, [[600, 800], [Int(upright.width), Int(upright.height)], [100, 50]])
+}
+
+do {
+    /// Where the texts of a page stand, from its left lower corner as stored, and how large 1 is there: what is drawn is followed as readers do it.
+    func stand(_ p: PdfRaw, _ page: [String: PdfObject]) -> [String: [Double]] {
+        var out: [String: [Double]] = [:]
+        func draw(_ content: Data, _ resources: PdfObject?, _ start: PdfMatrix) {
+            var r = PdfReader(content), now = start, kept: [PdfMatrix] = [], given: [PdfObject] = [], at = (x: 0.0, y: 0.0)
+            while let next = r.next() {
+                guard case .word(let word) = next else {
+                    given.append(next)
+                    continue
+                }
+                let n = given.compactMap(\.number)
+                switch word {
+                case "q": kept.append(now)
+                case "Q": if let last = kept.popLast() { now = last }
+                case "cm": now = PdfMatrix(a: n[0], b: n[1], c: n[2], d: n[3], x: n[4], y: n[5]).then(now)
+                case "Td": at = (n[0], n[1])
+                case "Tj": if let said = given.last?.text { let there = now(at.x, at.y); out[said] = [there.x, there.y, abs(now.a) + abs(now.b)].map { ($0 * 10).rounded() / 10 } }
+                case "Do":
+                    let form = p[(p[p[resources ?? .null].dict["XObject"] ?? .null].dict)[given.last?.name ?? ""] ?? .null], m = p.list(form.dict["Matrix"]).compactMap(\.number)
+                    if form.dict["Subtype"]?.name == "Form" { draw(p.decoded(form)!, form.dict["Resources"], (m.count == 6 ? PdfMatrix(a: m[0], b: m[1], c: m[2], d: m[3], x: m[4], y: m[5]) : PdfMatrix()).then(now)) }
+                default: break
+                }
+                given = []
+            }
+        }
+        draw(p.content(page)!, page["Resources"], PdfMatrix())
+        return out
+    }
+    // Some programs leave "q" open, others have one "Q" too many; the last page is as it should be.
+    let contents = ["0.5 0 0 0.5 100 100 cm q q ", "Q Q 0.5 0 0 0.5 100 100 cm Q ", "q 0.5 0 0 0.5 100 100 cm (Q) Tj ", "q 0.5 0 0 0.5 100 100 cm "].enumerated().map { i, start in start + text("alpha", 0, 600, 40) + (i == 3 ? "Q" : "") }
+    let from = try written(pdf(contents.map { ($0, PdfSize(width: 600, height: 800), [:]) }), "uneven")
+    for (what, turn, size, back) in [("a footer", 0, nil, nil), ("turned", 90, nil, nil), ("on other paper", 0, .a5, nil), ("with paper behind", 0, nil, .plain(Argb(0xFFFFEECC)))] as [(String, Int, PagesSize?, PagesBack?)] {
+        var e = try opened(from)
+        e.footer = footer("Footer")
+        e.pages = e.pages.map { page in
+            var p = page
+            (p.turn, p.size, p.back) = (turn, size, back)
+            return p
+        }
+        let p = try PdfRaw(saved(e, "uneven-\(what)")), pages = p.pages().map { stand(p, $0.dict) }
+        same("\(what): the page is where it was", pages.map { $0["alpha"] }, Array(repeating: pages[3]["alpha"], count: 4))
+        same("\(what): what is put on it stands as on an even page", pages.map { $0["Footer"] }, Array(repeating: pages[3]["Footer"], count: 4))
+        check("\(what): and is there, in its own size", pages[3]["Footer"]?[2] == 1)
+    }
+    var bare = try opened(file("uneven-a footer"))
+    bare.footer = nil
+    same("it comes off again", try PdfRaw(saved(bare, "uneven-bare")).pages().count, 4)
+    check("without a trace", try !all(file("uneven-bare")).contains("Footer"))
+    let new = try PdfBinder.bind([PdfRaw(from)], (0..<4).map { PagePlan(page: $0) }, .first), look = new.add(new.packed(["Subtype": .name("Form"), "Resources": .dict([:])], Data(text("DRAFT", 50, 60, 20).utf8)))
+    for page in new.pages() { new.draw(look, over: page.number) }
+    same("a watermark, too", new.pages().map { stand(new, $0.dict)["DRAFT"] }, Array(repeating: [50, 60, 1], count: 4))
 }
 
 do {
@@ -764,6 +840,44 @@ do {
         same("no list without a receipt", FileManager.default.fileExists(atPath: list(part).path), want != ["-"])
     }
     same("the document keeps its own", data(doc), ["a", "-", "c"])
+}
+
+// MARK: - What a document loses, and moves that stop half-way
+
+do {
+    same("an ordinary PDF loses nothing", PagesLosses().asked, nil)
+    same("nor is anything asked before a move", PagesLosses().said(of: "Letter"), [])
+    let keep = " Save it as a new file to keep both."
+    same("signed", PagesLosses(isSigned: true).asked, "Its digital signature is lost." + keep)
+    same("only limits", PagesLosses(isLimited: true).asked, "What its owner has forbidden is allowed in the new file." + keep)
+    same("a password", PagesLosses(hadPassword: true).asked, "The new file opens without a password." + keep)
+    same("Edit PDF and attachments", PagesLosses(isEdited: true, hasFiles: true).asked, "The files attached to it are left out. What was added with Edit PDF can't be changed any more." + keep)
+    let all = PagesLosses(isScan: true, isEdited: true, isSigned: true, hasFiles: true, hadPassword: true, isLimited: true).said(of: "Letter")
+    same("before a move all of it is said", all.count, 6)
+    check("of the document it is about", all.allSatisfy { $0.contains("“Letter”") })
+}
+
+do {
+    let folder = root.appendingPathComponent("half", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let library = LibraryStore(dir: folder.appendingPathComponent("library")) { _ in 1 }
+    func doc(_ name: String) throws -> Doc {
+        let file = folder.appendingPathComponent(name + ".pdf")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(name.utf8).write(to: file)
+        return try library.add([NewDoc(file)])[0]
+    }
+    func said(_ so: String, _ work: () throws -> Void) -> String? { do { try PagesHalf.finish(so, work); return nil } catch { return (error as? LibraryError)?.errorDescription ?? "\(error)" } }
+    let from = try doc("Letter"), to = try doc("Taxes"), new = folder.appendingPathComponent("new.pdf"), so = PagesHalf.moved(to: "Taxes", from: "Letter")
+    try Data("both".utf8).write(to: new)
+    _ = try library.replace(to.id, with: new)
+    same("a move that is done says nothing", said(so) { _ = try library.replace(from.id, with: new) }, nil)
+    let gone = said(so) { _ = try library.replace(from.id, with: folder.appendingPathComponent("no.pdf")) }
+    same("one that stops half-way says where the pages are", gone, "The file couldn't be kept. The iPhone may be full. The pages are in “Taxes” now, but still in “Letter”, too. To finish, delete them here and save.")
+    same("they are there", try String(contentsOf: library.file(of: to), encoding: .utf8), "both")
+    same("and the other document is as it was", try String(contentsOf: library.file(of: from), encoding: .utf8), "both")
+    same("a reason that is known is told", said(PagesHalf.split(["A", "B"], from: "Letter")) { throw LibraryError("“Letter” is gone.") }, "“Letter” is gone. The 2 new documents are in My files now, but “Letter” is still there, too.")
+    same("one new document", PagesHalf.split(["A"], from: nil), "“A” is in My files now, but without what was read from receipts.")
 }
 
 print("\(passed) passed, \(failed) failed")

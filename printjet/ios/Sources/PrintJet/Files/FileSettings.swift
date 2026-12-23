@@ -11,7 +11,7 @@ struct FileSettings: View {
             NavigationLink { NameFormatView() } label: { LabeledContent("Names of new documents", value: example) }
             Toggle("Bin", isOn: Binding(get: { bin }, set: { on in
                 if on { FilePrefs.bin = true; bin = true } else { turningOff = true }
-            }))
+            })).id("settings-files")
         } header: {
             Text("My files")
         } footer: {
@@ -21,7 +21,7 @@ struct FileSettings: View {
         .onChange(of: turningOff) { bin = FilePrefs.bin }
         .onAppear {
             bin = FilePrefs.bin
-            example = DocNames.next(in: Library.shared.tree.docs)
+            example = ScanInsights.names ? "Scans by AI" : DocNames.next(in: Library.shared.tree.docs)
         }
     }
 }
@@ -38,6 +38,7 @@ struct NameFormatView: View {
         let now = Date(), docs = Library.shared.tree.docs, used = parts.filter { !$0.value.trimmingCharacters(in: .whitespaces).isEmpty }
         let shown = used.isEmpty ? DocNames.usual : used
         List {
+            ScanNamesSwitch()
             Section("The next document") { Text(DocNames.name(shown, now, number: DocNames.number(docs, shown, now: now))).font(.headline) }
             order(now, DocNames.number(docs, shown, now: now))
             writing

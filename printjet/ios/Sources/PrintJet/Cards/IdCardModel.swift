@@ -60,6 +60,9 @@ final class IdCardModel: ObservableObject {
         note = nil
     }
 
+    /// The side that is taken again.
+    var again: IdSpot? { target.flatMap { state[$0] == nil ? nil : $0 } }
+
     /// How many photos fit now: one for each side that is wanted, or as many cards as there are.
     var room: Int? { target != nil || state.needsBack ? 1 : state.both && state.pages.isEmpty ? 2 : state.both ? 0 : nil }
 
@@ -171,8 +174,9 @@ final class IdCardModel: ObservableObject {
     func auto() {
         guard let side = desk.cropped else { return }
         note = nil
+        let type = state.type
         job.run("Looking for the edges") { [weak self] in
-            let found = try await aside { IdPictures.find(side.file, side.size) }
+            let found = try await aside { IdPictures.find(side.file, side.size, type) }
             guard let self else { return }
             if let found { if desk.cropped?.file == side.file { desk.frame(found) } } else { note = "No clear edges were found. Drag the corners to the edges." }
         }

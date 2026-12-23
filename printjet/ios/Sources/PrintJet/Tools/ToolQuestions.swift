@@ -53,9 +53,12 @@ enum ScreenRoom {
         repeat {
             try? await Task.sleep(for: .milliseconds(400))
             if Task.isCancelled { return false }
-        } while layers > (printing ? 1 : 0)
+        } while !isFree
         return true
     }
+
+    /// Nothing is open over the tabs, or over the print screen, and nothing asks for a PIN.
+    static var isFree: Bool { layers <= (printing ? 1 : 0) && !PinDesk.shared.isShowing && !Locks.shared.isAppLocked }
 
     private static var layers: Int {
         let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first

@@ -72,7 +72,17 @@ final class FileImports: ObservableObject {
     /// Files that the user chose in PrintJet; those of My files are copied.
     func start(_ files: [ToolFile], to folder: String?) {
         guard !files.isEmpty else { return }
+        hold(files)
         if files.count > 1, files.allSatisfy({ $0.kind == .picture }), Tool.docScan.isHere { ask(.pictures(files, to: folder)) } else { look(files, folder) }
+    }
+
+    /// The folder they were chosen in can be left while a question about them is open. Once they are in My files, or are left out, the copies go.
+    private func hold(_ files: [ToolFile]) {
+        let copies = ToolCopies.hold(files.map(\.url))
+        Task {
+            repeat { try? await Task.sleep(for: .seconds(1)) } while asking || question != nil || next != nil || !work.isEmpty || job.isBusy
+            withExtendedLifetime(copies) {}
+        }
     }
 
     // MARK: - From other apps
@@ -84,11 +94,16 @@ final class FileImports: ObservableObject {
             if url.isFileURL { arrive(url) }
             return false
         }
+        offer(url)
+        return true
+    }
+
+    /// Whether to keep it in My files, once there is room for the question.
+    func offer(_ url: URL) {
         copy(url) { file in
             if Self.isInbox(url) { try? FileManager.default.removeItem(at: url) }
             self.ask(.keep([file]))
         }
-        return true
     }
 
     /// For the print screen, which has its own copy: another one for My files.

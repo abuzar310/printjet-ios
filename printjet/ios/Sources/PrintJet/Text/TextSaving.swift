@@ -72,38 +72,61 @@ private struct TextSaving: ViewModifier {
     @EnvironmentObject private var state: AppState
     @State private var sharing: MadeFiles?
     @State private var saving: MadeFiles?
+    /// How many screens were open with this one on top.
+    @State private var depth = 0
+    /// The folder of what the open sheet shares or saves: it may be a copy without a password.
+    @State private var made: URL?
 
     func body(content: Content) -> some View {
         content
-            .sheet(item: $sharing) { ScanShareSheet(items: $0.urls).ignoresSafeArea().presentationDetents([.medium, .large]) }
-            .sheet(item: $saving) { FileSaver(files: $0.urls) { model.saved() }.ignoresSafeArea() }
+            .onAppear { depth = nav.path.count }
+            .sheet(item: $sharing, onDismiss: drop) { ScanShareSheet(items: $0.urls).ignoresSafeArea().presentationDetents([.medium, .large]) }
+            .sheet(item: $saving, onDismiss: drop) { FileSaver(files: $0.urls) { model.saved(beside: false) }.ignoresSafeArea() }
             .onChange(of: way) { _, chosen in
                 guard let chosen else { return }
                 way = nil
                 guard chosen == .replace, let lost = model.lostByReplacing else { return start(chosen) }
-                model.question = TextQuestion(title: "Replace the document?", text: lost, yes: "Replace", loses: true) { start(chosen) }
+                model.ask(TextQuestion(title: "Replace the document?", text: lost, yes: "Replace", loses: true) { start(chosen) })
             }
     }
 
     private func start(_ way: TextWay) {
         model.job.run("Making the file") {
-            let made = try await make()
+            let made = try await make(), folder = made.file.deletingLastPathComponent()
+            var stays = false
+            // Nothing of it is left behind, but for what a sheet or the printing still needs.
+            defer { if !stays { try? FileManager.default.removeItem(at: folder) } }
             try Task.checkCancellation()
             switch way {
             case .replace: try replace(made)
             case .library: try keep(made)
-            case .files: saving = MadeFiles(urls: [made.file])
-            case .share: sharing = MadeFiles(urls: [made.file])
-            case .print: WebText.shared.handle(made.file, state: state)
+            case .files: (saving, self.made, stays) = (MadeFiles(urls: [made.file]), folder, true)
+            case .share: (sharing, self.made, stays) = (MadeFiles(urls: [made.file]), folder, true)
+            case .print:
+                stays = true
+                WebText.shared.handle(made.file, state: state, secret: Locks.shared.showsPrivate ? true : nil, made: true)
             }
         }
     }
 
+    /// The sheet has gone.
+    private func drop() {
+        if let made { try? FileManager.default.removeItem(at: made) }
+        made = nil
+    }
+
     private func keep(_ made: GetTextModel.Made) throws {
+        // A new document has no reminders, and isn't asked about any.
+        if let side = made.side { ScanDates.forget(in: side) }
         let library = Library.shared, from = (model.work?.files ?? []).compactMap(\.current), folder = try library.place(for: .converted, from: from)
-        let new = try library.change { try $0.add([NewDoc(made.file, side: made.side, take: true)], to: folder, from: from) }
-        model.saved()
-        if let doc = new.first { show(doc) }
+        // Only the pages themselves show a signature, and typed letters aren't one.
+        let signed = made.side != nil && model.converted == nil && model.work?.files.contains { $0.doc?.signed == true } == true
+        let new = try library.change { try $0.add([NewDoc(made.file, side: made.side, take: true)], to: folder, from: from) { $0.signed = signed } }
+        guard let doc = new.first else { return }
+        // What was read from receipts belongs to the pages, however they look now.
+        if made.side != nil, let old = model.doc { library.attempt { try $0.follow(old, to: doc) } }
+        model.saved(beside: made.side != nil)
+        show(doc)
     }
 
     private func replace(_ made: GetTextModel.Made) throws {
@@ -118,8 +141,8 @@ private struct TextSaving: ViewModifier {
     /// In the place of this screen, unless something here isn't saved yet: then Back returns to it.
     private func show(_ doc: Doc) {
         guard model.loses == nil else { return nav.open(.doc(doc.id)) }
-        if !nav.back(to: .doc(doc.id)) {
-            nav.replace(with: .doc(doc.id))
+        if !nav.back(to: .doc(doc.id), depth: depth) {
+            nav.replace(with: .doc(doc.id), depth: depth)
             model.close()
         }
     }

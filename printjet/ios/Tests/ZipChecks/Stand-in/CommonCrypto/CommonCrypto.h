@@ -1,4 +1,4 @@
-// The few calls of Apple's CommonCrypto that ZIP needs, for the checks on machines without it; OpenSSL does the work.
+// The few calls of Apple's CommonCrypto that ZIP and the PINs need, for the checks on machines without it; OpenSSL does the work.
 #include <stddef.h>
 #include <stdint.h>
 typedef int32_t CCCryptorStatus;
@@ -8,7 +8,7 @@ enum { kCCEncrypt = 0, kCCDecrypt };
 enum { kCCAlgorithmAES = 0 };
 enum { kCCOptionPKCS7Padding = 1, kCCOptionECBMode = 2 };
 enum { kCCPBKDF2 = 2 };
-enum { kCCPRFHmacAlgSHA1 = 1 };
+enum { kCCPRFHmacAlgSHA1 = 1, kCCPRFHmacAlgSHA256 = 3 };
 enum { kCCHmacAlgSHA1 = 0 };
 #define CC_SHA1_DIGEST_LENGTH 20
 typedef struct { uint32_t ctx[96]; } CCHmacContext;

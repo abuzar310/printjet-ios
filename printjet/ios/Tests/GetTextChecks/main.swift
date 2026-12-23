@@ -330,6 +330,20 @@ do {
     same("nothing", TextDetails.find("Nothing of the kind here."), [])
 }
 
+// A web page can be one page of a PDF. In processor time: other programs may keep this one waiting. The old way took minutes.
+do {
+    var lines: [OcrLine] = [], rows: [OcrLine] = []
+    for r in 0..<800 {
+        let y = 100 + Double(r) * 30, more = Double(r * 7 % 11)
+        lines += [at("the quick brown fox jumps over", 50, y, 420 + more), at("a lazy dog in the other column", 530, y, 420, high: 20 + more / 10)]
+        for x in [50.0, 300, 600] { rows.append(at("cell\(r)", x, y, 60 + more)) }
+    }
+    let begun = clock(), long = page(lines), took = Double(clock() - begun) / Double(CLOCKS_PER_SEC)
+    check("two columns of text on a very long page are no table", long.tables.isEmpty && long.text.textLines.count == 800 * 2)
+    check("read within seconds (\(took))", took < 15)
+    same("a table of 800 lines", page(rows).tables.map(\.rowCount), [800])
+}
+
 // MARK: - From right to left
 
 do {
@@ -340,6 +354,8 @@ do {
         "טלפון 03-555 בתל אביב": "ביבא לתב 03-555 ןופלט", "تاريخ ١٢/٣ اليوم": "مويلا ١٢/٣ خيرات", "שלום John Smith!": "!John Smith םולש",
     ]
     for (line, seen) in lines { same("“\(line)” as it is seen", TextBidi.seen(line), seen) }
+    // Programs turn it round again letter by letter: lam and alef, and the marks over letters, keep their order.
+    for line in ["سَلَّام عليكم", "لا إله لأحد الآن", "שָׁלוֹם"] { same("“\(line)” comes back", String(String.UnicodeScalarView(TextBidi.seen(line).unicodeScalars.reversed())), line) }
 }
 
 // MARK: - Unseen text in PDFs
@@ -534,6 +550,8 @@ do {
     let back = OfficeText.read(file)?.joined(separator: "\n") ?? ""
     check("as Word: \(back)", back.contains("<second> & last") && back.contains("One 1.00") && back.contains("שלום"))
     let html = TextFiles.html(pages)
+    // The system's Arabic letters can't be found in a PDF.
+    check("a font for Arabic", TextFiles.style.contains("sans-serif") && !TextFiles.style.replacingOccurrences(of: "sans-serif,Geeza Pro", with: "").contains("sans-serif"))
     try Data("<!DOCTYPE html><meta charset=utf-8><style>\(TextFiles.style)</style>\(html)".utf8).write(to: folder.appendingPathComponent("text.html"))
     same("a sheet for each page with text", html.components(separatedBy: "class=\"page\"").count - 1, 2)
     check("merged cells", html.contains("rowspan=\"1\" colspan=\"2\">One 1.00</td>") && html.contains("rowspan=\"2\" colspan=\"1\">2.00 3.00</td>"))
@@ -560,6 +578,163 @@ do {
     same("names", TextAI.names(answer("{\"people\":[\"Ann Lee\",\" Ann Lee\",\"\"],\"businesses\":[\"Example Ltd\"]}")), [TextDetail(kind: .name, value: "Ann Lee"), TextDetail(kind: .business, value: "Example Ltd")])
     check("not more than so much is sent", TextAI.namesQuestion(String(repeating: "a", count: 300_000)).count < 200_300)
     same("the form", TextAI.form["properties"]?["parts"]?["items"]?["required"]?.items.count, 7)
+}
+
+// MARK: - What a second reader found
+
+do {
+    func page(_ s: String, _ source: TextSource = .phone, _ box: TextBox = .page) -> TextPage { TextPage(parts: [.piece(TextPiece(id: 0, box: box, text: s))], source: source) }
+    func says(_ s: String) -> (TextPage) -> TextPage { { p in page(s, p.source) } }
+
+    // What the AI read is lost by leaving until it is kept, page by page.
+    var e = TextEdits([nil, page("printed", .seen), nil])
+    e.arrived(0, page("a", .ai), loose: true)
+    e.arrived(1, page("b", .ai), loose: true)
+    e.arrived(2, page("c"))
+    same("the AI's pages are kept nowhere", e.loose, [0, 1])
+    e.saved(e.onPages, without: [1])
+    same("the file lacks what is seen on its page", e.loose, [1])
+    e.saved(e.pages)
+    same("a text file has all", e.loose, [])
+    e.arrived(0, page("a2", .ai), loose: true)
+    e.kept()
+    same("kept beside the document", e.loose, [])
+    e.arrived(0, page("a3", .ai), loose: true)
+    e.arrived(0, page("a4"))
+    same("the iPhone can read it again", e.loose, [])
+
+    // The file took the document's place, and the tool stays open.
+    e = TextEdits([page("Rent 740"), page("printed", .seen)])
+    e.edit(0, by: says("Rent 750"))
+    e.edit(1, by: says("corrected"))
+    let written = e.onPages
+    e.saved(written)
+    e.tookPlace(written)
+    same("what is kept from now on is the corrected text", e.read[0], page("Rent 750", .unseen))
+    same("which the document has already", e.unwritten, [:])
+    check("the printed page isn't saved", e.changed)
+    same("taking that back is on its page", e.undo(), 1)
+    same("and leaves the other", e.pages[0], page("Rent 750", .unseen))
+    check("nothing is unsaved then", !e.changed)
+    same("then the first correction", e.undo(), 0)
+    check("which is unsaved again", e.changed && e.unwritten[0] == page("Rent 740"))
+
+    // Read in the background, while something better came there.
+    same("only gaps are filled", TextKept.filled([page("ai", .ai), nil], with: [page("phone"), page("two")]), [page("ai", .ai), page("two")])
+    same("other pages now", TextKept.filled([nil], with: [page("one"), nil]), [page("one"), nil])
+    same("nothing there", TextKept.filled(nil, with: [nil, page("two")]), [nil, page("two")])
+
+    // The draft.
+    let home = root.appendingPathComponent("draft"), pdf = root.appendingPathComponent("open.pdf")
+    try! FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    try! Data("pages".utf8).write(to: pdf)
+    e = TextEdits([page("one"), nil])
+    e.edit(0, by: says("two"))
+    var draft = TextDraft(name: "Letter", file: "open.pdf", pages: e.pages, read: e.read, loose: [0], photos: 1, mayChange: true, from: ["x"], version: Date(timeIntervalSince1970: 1000.125))
+    check("there is none", TextDraft.at(home) == nil)
+    try! draft.write(to: home, pages: pdf)
+    same("a draft comes back", TextDraft.at(home), draft)
+    draft.pages[0] = page("three")
+    try! draft.write(to: home, pages: root.appendingPathComponent("gone.pdf"))
+    same("its pages are copied once", TextDraft.at(home), draft)
+    same("nothing else lies there", Set(try! FileManager.default.contentsOfDirectory(atPath: home.path)), ["open.pdf", TextDraft.list])
+    let back = TextEdits(draft.pages, read: draft.read, loose: [0, 9])
+    check("with its corrections", back.changed && back.pages[0] == page("three") && back.read[0] == page("one") && back.loose == [0] && back.missing == [1])
+    check("of this version", draft.isOf("x", Date(timeIntervalSince1970: 1000.125)) && !draft.isOf("x", Date(timeIntervalSince1970: 1001)) && !draft.isOf("y", Date(timeIntervalSince1970: 1000.125)))
+    try! FileManager.default.removeItem(at: home.appendingPathComponent("open.pdf"))
+    check("without its pages it is none", TextDraft.at(home) == nil)
+
+    // Typed letters over a page with notes, a link and a field.
+    let raw = TextTyped.pdf(PdfPicture(data: Data([255, 216]), isJpeg: true, width: 600, height: 800, parts: 3)), n = raw.pages()[0].number
+    func note(_ kind: String) -> Int { raw.add(PdfEntry(object: .dict(["Type": .name("Annot"), "Subtype": .name(kind), "Rect": PdfBox(x0: 0, y0: 0, x1: 9, y1: 9).object]))) }
+    let ink = note("Ink"), link = note("Link"), field = note("Widget"), other = note("Widget")
+    raw[n].dict["Annots"] = .array([.ref(ink), .ref(link), .ref(field)])
+    let top = raw.trailer["Root"]!.ref!
+    raw[top].dict["AcroForm"] = .dict(["Fields": .array([.ref(field), .ref(other)]), "XFA": .null])
+    let picture = PdfPicture(data: Data([255, 216]), isJpeg: true, width: 1200, height: 1600, parts: 3)
+    TextTyped.show(picture, on: 0, in: raw)
+    same("only the link stays on it", raw[n].dict["Annots"]?.array?.compactMap(\.ref), [link])
+    same("and the other page's field", raw[raw[top].dict["AcroForm"]!].dict["Fields"]?.array?.compactMap(\.ref), [other])
+
+    // Whether a page's own text is all of it.
+    check("next to nothing is read", TextOwn.isPart(11, picture: false))
+    check("a footer over a picture is read", TextOwn.isPart(20, picture: true) && TextOwn.isPart(199, picture: true))
+    check("without a picture it isn't", !TextOwn.isPart(12, picture: false))
+    check("nor is a page of text with a picture", !TextOwn.isPart(200, picture: true))
+    same("a title page keeps its own words", TextOwn.better("The garden in spring 2027", "The garden in sprlng 2O27 x"), "The garden in spring 2027")
+    same("a scan says more than its footer", TextOwn.better("Scanned with an app", "Invoice 4711 for the garden, three chairs"), "Invoice 4711 for the garden, three chairs")
+    same("nothing read", TextOwn.better("Stamp", ""), "Stamp")
+
+    // Many programs give all pages one list of pictures: a scan is what draws them.
+    let scan = "/Type /XObject /Subtype /Image /Width 1190 /Height 1684 /ColorSpace /DeviceGray /BitsPerComponent 8", strip = scan.replacingOccurrences(of: "1684", with: "200"), form = "/Type /XObject /Subtype /Form /BBox [0 0 595 842]"
+    let drawings = [
+        ("BT /F1 12 Tf 60 40 Td (Scanned with an app) Tj ET", false, []), ("q 595 0 0 842 0 0 cm /Im1 Do Q BT /F1 12 Tf (/Im2 Do) Tj ET", true, ["Helvetica"]), ("% /Im1 Do\n/Im1 gs BI /W 1 /H 1 ID /Im1 Do EI", false, []),
+        ("/St Do /St Do", true, []), ("/St Do", false, []), ("/Fo Do", true, []), ("/Ta Do /Fr Do", false, ["ABCDEF+GlyphLessFont"]), ("] /No Do >> /Im#31 Do", true, []), ("", false, []),
+    ] as [(String, Bool, Set<String>)]
+    let shared = "<< /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> /XObject << /Im1 5 0 R /St 6 0 R /Fo 7 0 R /Ta 8 0 R /Fr 9 0 R >> >>"
+    let all = try! made([
+        "<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [\(drawings.indices.map { "\($0 * 2 + 10) 0 R" }.joined(separator: " "))] /Count \(drawings.count) /MediaBox [0 0 595 842] /Resources 3 0 R >>", shared, "null",
+        stream("x", scan), stream("x", strip), stream("q /Im1 Do Q", form), stream("/Ta Do", form + " /Resources 3 0 R"), stream("/F1 9 Tf", form + " /Resources << /Font << /F1 << /Type /Font /BaseFont /ABCDEF+GlyphLessFont >> >> >>"),
+    ] + drawings.enumerated().flatMap { i, d in ["<< /Type /Page /Parent 2 0 R /Contents \(i * 2 + 11) 0 R >>", stream(d.0)] })
+    func list(_ resources: PdfObject?) -> TextDrawn.List {
+        { kind, name in
+            guard let one = all[all[resources ?? .null].dict[kind] ?? .null].dict[name].map({ all[$0] }) else { return nil }
+            if kind == "Font" { return one.dict["BaseFont"]?.name.map { .font($0) } }
+            if one.dict["Subtype"]?.name == "Image" { return .picture(dots: (one.dict["Width"]?.number ?? 0) * (one.dict["Height"]?.number ?? 0)) }
+            return all.decoded(one).map { .drawing($0, list(one.dict["Resources"] ?? resources)) }
+        }
+    }
+    for ((draws, isScan, fonts), page) in zip(drawings, all.pages()) {
+        let drawn = TextDrawn(all.content(page.dict)!, list(page.dict["Resources"]))
+        same("pictures by what is drawn: \(draws)", TextOwn.mayHoldText(dots: drawn.dots, on: CGSize(width: 595, height: 842)), isScan)
+        check("fonts, too: \(draws)", drawn.fonts.isSuperset(of: fonts) && drawn.fonts.contains { $0.contains("GlyphLess") } == !fonts.isDisjoint(with: ["ABCDEF+GlyphLessFont"]))
+    }
+
+    // Copies of what was chosen, and the screens that need them.
+    let one = URL(fileURLWithPath: "/a/1.jpg"), two = URL(fileURLWithPath: "/a/2.jpg"), given = URL(fileURLWithPath: "/b/3.pdf")
+    var claims = ToolClaims()
+    claims.chosen([one, two])
+    let first = claims.claim([one, two, given])
+    same("only copies are its own", Set(first), [one, two])
+    same("a screen still needs them", claims.free(first), [])
+    let next = claims.claim([one])
+    claims.release(first)
+    same("the next tool has one of them", claims.free(first), [two])
+    claims.release(next)
+    same("then nobody", claims.free(next), [one])
+    same("and it goes once", claims.free([one, two]), [])
+
+    // Two screens with the same file, and work that goes on when its screen is left.
+    claims.chosen([one])
+    let left = claims.claim([one, one]), second = claims.claim([one]), going = claims.claim([one])
+    claims.release(left)
+    claims.chosen([one])
+    same("chosen again, it is still in use", claims.free(left), [])
+    claims.release(second)
+    same("the work goes on", claims.free(second), [])
+    claims.release(going)
+    let late = claims.claim([one])
+    same("taken again just before it goes", claims.free(going), [])
+    claims.release(late)
+    same("nobody has it", claims.free(late), [one])
+    same("what is gone can't be claimed", claims.claim([one]), [])
+    claims.release(late)
+    same("and what wasn't chosen never goes", claims.free([one, given]), [])
+
+    // A page whose own drawing leaves a state open, or closes one too many.
+    for draws in ["q 0.5 0 0 0.5 0 0 cm 0 0 9 9 re f", "Q 0.5 0 0 0.5 0 0 cm 0 0 9 9 re f"] {
+        raw[n].dict["Contents"] = .ref(raw.add(PdfEntry(object: .dict([:]), stream: Data(draws.utf8))))
+        try! TextUnseen.write([0: page("found", .phone, TextBox(0.1, 0.1, 0.5, 0.2))], in: raw)
+        let all = raw.streams(raw[n].dict).compactMap { raw.decoded(raw[$0]) }, last = all.last.map { String(decoding: $0, as: UTF8.self) } ?? ""
+        check("the unseen text has a state of its own after \(draws)", all.count == 3 && PdfReader.even(all[1]) == nil && last.contains("Q\n"))
+    }
+
+    raw[n].dict["Contents"] = .ref(raw.add(PdfEntry(object: .dict([:]), stream: Data("3 Tr Q (nobody sees this) Tj".utf8))))
+    check("one closed too many makes nothing seen", TextUnseen.isUnseen(raw[n].dict, in: raw))
+
+    let day = TextDetails.date(DateComponents(year: 2027, month: 3, day: 1))!
+    same("the year of the world's calendar", Calendar(identifier: .gregorian).component(.year, from: day), 2027)
+    same("signs that Word can't open", Markdown.xml("a\u{FFFE}b\u{FFFF}c\u{1}\td<"), "abc\td&lt;")
 }
 
 if keep == nil { try? FileManager.default.removeItem(at: root) }

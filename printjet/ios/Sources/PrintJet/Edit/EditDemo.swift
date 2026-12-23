@@ -1,7 +1,7 @@
 import Foundation
 
 extension EditDesk {
-    /// The sample screens `tool-edit-objects`, `-typing`, `-options` and `-covers`: the document with something on it.
+    /// The sample screens `tool-edit-objects`, `-typing`, `-templates`, `-options` and `-covers`: the document with something on it.
     mutating func demo(_ screen: String) {
         let w = size.width, h = size.height
         func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: w * x, y: h * y) }
@@ -23,7 +23,7 @@ extension EditDesk {
             }
             place(.shape(prefs.shape(.star)), with: .shapes)
             put(at(0.75, 0.62))
-        case "tool-edit-typing", "tool-edit-options":
+        case "tool-edit-typing", "tool-edit-options", "tool-edit-templates":
             choose(.text)
             put(at(0.5, 0.25))
             change { look in look.words.map { .words($0.retyped("Paid on 3 May")) } ?? look }
@@ -33,7 +33,7 @@ extension EditDesk {
         case "tool-edit-covers":
             blur(CGRect(origin: at(0.12, 0.3), size: CGSize(width: w * 0.5, height: h * 0.06)))
             choose(.hide)
-            for one in line(at(0.14, 0.45), at(0.7, 0.45)) { add(one) }
+            for one in line(at(0.14, 0.222), at(0.7, 0.222)) { add(one) }
         default: break
         }
     }

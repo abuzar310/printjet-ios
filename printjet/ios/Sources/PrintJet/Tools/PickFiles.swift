@@ -34,6 +34,7 @@ private struct FilePicking: ViewModifier {
     var others: ((CameraMode, [ToolFile]) -> Void)?
     var onPick: ([ToolFile]) -> Void
     @Environment(\.pickableEndings) private var endings
+    @Environment(\.toolCopies) private var copies
     @State private var photos: [PhotosPickerItem] = []
     @State private var opening = false
     @State private var problem: String?
@@ -43,6 +44,17 @@ private struct FilePicking: ViewModifier {
 
     private func shows(_ which: PickSource) -> Binding<Bool> { Binding(get: { source == which }, set: { if !$0, source == which { source = nil } }) }
 
+    /// Hands on what was chosen; the screen takes care of the copies.
+    private func pick(_ files: [ToolFile]) {
+        note(files)
+        onPick(files)
+    }
+
+    private func note(_ files: [ToolFile]) {
+        ToolCopies.chosen(files)
+        copies?.claim(files)
+    }
+
     func body(content: Content) -> some View {
         content
             // A second tap while a file is still coming would open two; the way back stays free.
@@ -50,7 +62,7 @@ private struct FilePicking: ViewModifier {
             .sheet(isPresented: shows(.library)) {
                 DocPicker(kinds: kinds, many: many) { docs in
                     source = nil
-                    onPick(docs.map { ToolFile($0) })
+                    pick(docs.map { ToolFile($0) })
                 }
                 .themedPresentation()
             }
@@ -78,14 +90,15 @@ private struct FilePicking: ViewModifier {
             }
     }
 
-    /// How many photos PrintJet's camera takes: one card, and one of what is counted or measured.
-    private func most(_ mode: CameraMode) -> Int { many && [.documents, .paper, .receipt, .signature, .photo].contains(mode) ? Self.mostPhotos : 1 }
+    /// How many photos PrintJet's camera takes: one side of a card that has two, and one of what is counted or measured.
+    private func most(_ mode: CameraMode) -> Int { many && side == nil && ![.area, .count, .maths, .qr].contains(mode) ? Self.mostPhotos : 1 }
 
     private func camera(plain: Bool) -> some View {
         let mode = mode ?? (plain ? .photo : .paper)
         return CameraPick(plain: plain, pdf: !kinds.contains(.picture), mode: mode, limit: most(mode), side: side, others: others.map { go in
             { mode, files in
                 source = nil
+                note(files)
                 // Once the camera has gone: one change of screens at a time.
                 Task {
                     try? await Task.sleep(for: .milliseconds(450))
@@ -94,8 +107,15 @@ private struct FilePicking: ViewModifier {
             }
         }) { files in
             source = nil
-            guard let files else { return problem = "The picture couldn't be saved. The iPhone may be full." }
-            if !files.isEmpty { onPick(files) }
+            guard let files else {
+                // Once the camera has gone, or the alert would go with it.
+                Task {
+                    try? await Task.sleep(for: .milliseconds(450))
+                    problem = "The picture couldn't be saved. The iPhone may be full."
+                }
+                return
+            }
+            if !files.isEmpty { pick(files) }
         }
     }
 
@@ -103,7 +123,7 @@ private struct FilePicking: ViewModifier {
     private func open(_ asked: Int = 0, _ load: @escaping () async throws -> [ToolFile]) {
         opening = true
         Task {
-            do { let files = try await load(); opening = false; if !files.isEmpty { onPick(files) }; if files.count < asked { problem = ToolImport.missing(asked - files.count, of: asked) } } catch {
+            do { let files = try await load(); opening = false; if !files.isEmpty { pick(files) }; if files.count < asked { problem = ToolImport.missing(asked - files.count, of: asked) } } catch {
                 opening = false
                 problem = error.localizedDescription
             }
@@ -123,16 +143,20 @@ private struct CameraPick: View {
     var onDone: ([ToolFile]?) -> Void
     @State private var allowed: Bool?
     @State private var working = false
+    /// Photos that couldn't be made into a document: they stay until that works or they are given up.
+    @State private var stuck: [ToolFile] = []
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
             if working {
                 ProgressView().controlSize(.large).tint(.white)
+            } else if !stuck.isEmpty {
+                again
             } else if allowed == true, CameraChoice.chosen() == .own {
                 CameraScreen(mode: mode, limit: limit, side: side, strip: others == nil || !CameraMode.here.contains(mode) ? [] : CameraMode.here) { now, shots in
                     let files = CameraShot.files(shots)
-                    if now != mode, now == .qr || !files.isEmpty { others?(now, files) } else if pdf, !files.isEmpty { keep { Self.document(files) } } else { onDone(files) }
+                    if now != mode, now == .qr || !files.isEmpty { others?(now, files) } else if pdf, !files.isEmpty { makeDocument(files) } else { onDone(files) }
                 }
             } else if allowed == true, plain {
                 CameraPicker(front: false) { photo, focal in keep { Self.file(photo, focal) } }.ignoresSafeArea()
@@ -149,6 +173,28 @@ private struct CameraPick: View {
             }
         }
         .task { allowed = ScanSession.cameraAvailable ? await DocScanCamera.requestAccess() : false }
+    }
+
+    private var again: some View {
+        EmptyStateView(symbol: "exclamationmark.triangle", title: "The document couldn't be made", message: "The iPhone may be full. Make some room, then try again. The photos are still here.") {
+            HStack(spacing: 12) {
+                Button("Delete photos", role: .destructive) {
+                    stuck.forEach { try? FileManager.default.removeItem(at: $0.url) }
+                    onDone([])
+                }.secondaryActionStyle()
+                Button("Try again") { makeDocument(stuck) }.primaryActionStyle()
+            }
+        }
+        .environment(\.colorScheme, .dark)
+    }
+
+    private func makeDocument(_ photos: [ToolFile]) {
+        working = true
+        Task {
+            let made = await Task.detached(priority: .userInitiated) { Self.document(photos) }.value
+            if let made { return onDone(made) }
+            (stuck, working) = (photos, false)
+        }
     }
 
     private func keep(_ make: @escaping @Sendable () -> [ToolFile]?) {
@@ -187,8 +233,12 @@ private struct CameraPick: View {
         let dir = ToolFolder.new()
         // Upright, and without what the camera wrote into them.
         let pages = photos.compactMap { photo in autoreleasepool { ScanImaging.load(photo.url, maxPixels: 4000).flatMap { ScanImaging.store(UIImage(cgImage: $0), in: dir) } } }
-        photos.forEach { try? FileManager.default.removeItem(at: $0.url) }
-        return pages.count == photos.count ? document(pages, in: dir) : nil
+        guard pages.count == photos.count, let made = document(pages, in: dir) else {
+            try? FileManager.default.removeItem(at: dir)
+            return nil
+        }
+        (photos.map(\.url) + pages).forEach { try? FileManager.default.removeItem(at: $0) }
+        return made
     }
 
     nonisolated private static func document(_ pages: [URL], in dir: URL) -> [ToolFile]? {
@@ -299,7 +349,7 @@ struct DocNameAndDetail: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(doc.name).foregroundStyle(.primary).lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
+            DocTitle(doc: doc).foregroundStyle(.primary).lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
             Text(doc.isFolder ? Self.count(library.tree.items(doc)) : doc.detail).font(.footnote).foregroundStyle(.secondary)
         }
         .multilineTextAlignment(.leading)
@@ -422,7 +472,7 @@ struct ResultCard: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityHint("Opens it")
-                    ShareLink(item: Library.shared.file(of: doc)) { Image(systemName: "square.and.arrow.up").frame(width: 44, height: 44) }
+                    ShareFileButton(file: Library.shared.file(of: doc)) { Image(systemName: "square.and.arrow.up").frame(width: 44, height: 44) }
                         .accessibilityLabel("Share \(doc.name)")
                 }
                 .padding(.leading, 16)

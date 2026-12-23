@@ -22,6 +22,7 @@ CCCryptorStatus CCCrypt(CCOperation op, CCAlgorithm alg, CCOptions options, cons
 }
 
 int CCKeyDerivationPBKDF(CCPBKDFAlgorithm a, const char *p, size_t pn, const uint8_t *s, size_t sn, CCPseudoRandomAlgorithm prf, unsigned rounds, uint8_t *k, size_t kn) {
+    if (a == kCCPBKDF2 && prf == kCCPRFHmacAlgSHA256) return PKCS5_PBKDF2_HMAC(p, (int)pn, s, (int)sn, (int)rounds, EVP_sha256(), (int)kn, k) ? 0 : -4300;
     return a == kCCPBKDF2 && prf == kCCPRFHmacAlgSHA1 && PKCS5_PBKDF2_HMAC_SHA1(p, (int)pn, s, (int)sn, (int)rounds, (int)kn, k) ? 0 : -4300;
 }
 

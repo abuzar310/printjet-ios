@@ -18,6 +18,7 @@ struct ToolChecksScreen: View {
                 ForEach(failed) { line in
                     (Text(line.name + "  ").font(.caption.weight(.semibold)).foregroundStyle(.red) + Text(line.problem ?? "").font(.caption2.monospaced()))
                 }
+                ForEach(lines.filter { $0.problem == nil && $0.note != nil }) { line in Text("\(line.name): \(line.note ?? "")").font(.caption2) }
                 Text(lines.filter { $0.problem == nil }.map(\.name).joined(separator: " · ")).font(.caption2).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -36,7 +37,12 @@ enum ToolChecks {
         let id = UUID()
         var name: String
         var problem: String?
+        /// Something to know of a check that passed, such as which way led there.
+        var note: String?
     }
+
+    /// What the check that runs now has to tell.
+    private static var note: String?
 
     /// What a check found wrong.
     private struct Wrong: Error { var what: String }
@@ -44,10 +50,11 @@ enum ToolChecks {
     private static func need(_ right: Bool, _ otherwise: @autoclosure () -> String) throws { if !right { throw Wrong(what: otherwise()) } }
 
     static func run(_ tell: (Line) -> Void) async {
-        for (name, check) in checks + SignatureChecks.all + SpeakTrials.all {
+        for (name, check) in checks + SignatureChecks.all + SpeakTrials.all + RemindTrials.all {
             var problem: String?
+            note = nil
             do { try await check() } catch let wrong as Wrong { problem = wrong.what } catch { problem = "\(error)" }
-            tell(Line(name: name, problem: problem))
+            tell(Line(name: name, problem: problem, note: note))
             await Task.yield()
         }
     }
@@ -63,12 +70,16 @@ enum ToolChecks {
         ("a page twice, turned, cropped and on other paper", arranged),
         ("a drawing lands right on turned pages", drawings),
         ("coloured paper behind a page", paper),
+        ("Pages shows a page as its PDF has it", shownAsWritten),
+        ("numbers and footer are known again after a password", numbered),
+        ("what a copy of a PDF can't keep is known", traits),
         ("signatures and comments are printed", printing),
         ("filled-in fields are printed", fields),
         ("only what a page shows is printed", cropped),
         ("pictures are packed again", pictures),
         ("a PDF gets smaller", smaller),
         ("text in a picture is read", seen),
+        ("a scan with a footer is read", footer),
         ("Word, RTF and web files are read", office),
         ("My files keeps, replaces and bins", library),
         ("the fonts for pages are in the app", fonts),
@@ -81,9 +92,12 @@ enum ToolChecks {
         ("codes in pictures are read", codes),
         ("a measurement is drawn, and its PDF can be searched", measurement),
         ("coins are counted, and the page says how many", counting),
+        ("a number has a dark edge without thorns", numbers),
+        ("a scan's small pictures are there first", previews),
         ("the words of a PDF have their places", ConvertTrials.places),
         ("also on turned pages", ConvertTrials.turned),
         ("Hebrew is read from the right", ConvertTrials.hebrew),
+        ("Arabic in PrintJet's own PDFs can be found", ConvertTrials.arabic),
         ("a page becomes every other format", ConvertTrials.pages),
         ("sheets and RTF become a PDF", ConvertTrials.office),
         ("clear pictures are white, a ZIP unpacks", ConvertTrials.pictures),
@@ -263,12 +277,7 @@ enum ToolChecks {
             let text = "BT /F 20 Tf 40 200 Td (Some \(word) words) Tj ET"
             return ["<< /Type /Page /Parent 2 0 R /Contents \(5 + 2 * i) 0 R >>", "<< /Length \(text.count) >>\nstream\n\(text)\nendstream"]
         }
-        var out = "%PDF-1.4\n", rows = ""
-        for (i, object) in (["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Count 3 /Kids [4 0 R 6 0 R 8 0 R] /MediaBox [0 0 300 300] /Resources << /Font << /F 3 0 R >> >> >>", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"] + pages).enumerated() {
-            rows += String(format: "%010d 00000 n \n", out.count + (i == 6 ? 3 : 0))
-            out += "\(i + 1) 0 obj\n\(object)\nendobj\n"
-        }
-        try Data("\(out)xref\n0 10\n0000000000 65535 f \n\(rows)trailer\n<< /Size 10 /Root 1 0 R >>\nstartxref\n\(out.count)\n%%EOF\n".utf8).write(to: file)
+        try write(["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Count 3 /Kids [4 0 R 6 0 R 8 0 R] /MediaBox [0 0 300 300] /Resources << /Font << /F 3 0 R >> >> >>", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"] + pages, to: file, wrong: 7)
         do {
             _ = try PdfRaw(file)
             throw Wrong(what: "nothing noticed")
@@ -277,6 +286,32 @@ enum ToolChecks {
         try PdfFile.write(PdfBinder.join([PdfFile.raw(doc)]), to: new)
         let kept = try PdfFile.open(new), shown = (0..<doc.pageCount).map { words(doc, $0) }, now = (0..<kept.pageCount).map { words(kept, $0) }
         try need(now == shown && now.first == "alpha" && now.last == "charlie", "shown: \(shown), kept: \(now)")
+    }
+
+    /// A PDF of these objects, the first one its root. [wrong]: one whose place its table has wrong.
+    private static func write(_ objects: [String], to file: URL, wrong: Int? = nil) throws {
+        var out = "%PDF-1.4\n", rows = ""
+        for (i, object) in objects.enumerated() {
+            rows += String(format: "%010d 00000 n \n", out.count + (i + 1 == wrong ? 3 : 0))
+            out += "\(i + 1) 0 obj\n\(object)\nendobj\n"
+        }
+        let size = objects.count + 1
+        try Data("\(out)xref\n0 \(size)\n0000000000 65535 f \n\(rows)trailer\n<< /Size \(size) /Root 1 0 R >>\nstartxref\n\(out.count)\n%%EOF\n".utf8).write(to: file)
+    }
+
+    /// Signed, and with a file attached. A copy keeps that file, unless PDFKit has to write a damaged PDF anew.
+    private static func traits() async throws {
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] /SigFlags 3 >> /Names << /EmbeddedFiles << /Names [(a.txt) 6 0 R] >> >> >>",
+            "<< /Type /Pages /Count 1 /Kids [3 0 R] /MediaBox [0 0 300 300] >>", "<< /Type /Page /Parent 2 0 R /Annots [4 0 R] >>",
+            "<< /Type /Annot /Subtype /Widget /FT /Sig /T (Name) /Rect [0 0 9 9] /P 3 0 R /V 5 0 R >>", "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached /Contents <00> /ByteRange [0 1 2 3] >>",
+            "<< /Type /Filespec /F (a.txt) /EF << /F 7 0 R >> >>", "<< /Type /EmbeddedFile /Length 5 >>\nstream\nhello\nendstream",
+        ]
+        let whole = fresh(), broken = fresh()
+        try write(objects, to: whole)
+        try write(objects, to: broken, wrong: 7)
+        let plain = try await PdfFile.traits(PdfFile.open(sample())), first = try await PdfFile.traits(PdfFile.open(whole)), second = try await PdfFile.traits(PdfFile.open(broken))
+        try need(plain == PdfTraits() && first == PdfTraits(isSigned: true) && second == PdfTraits(isSigned: true, losesFiles: true), "ordinary: \(plain), signed: \(first), damaged: \(second)")
     }
 
     private static func unfinished() async throws {
@@ -356,6 +391,55 @@ enum ToolChecks {
         try PdfFile.write(again, to: bare)
         let white = try Look(image(PdfFile.open(bare))).at(0.5, 0.5)
         try need(near(white, [255, 255, 255]), "stays \(white)")
+    }
+
+    /// The document as Pages has it once it is open.
+    private static func edit(_ from: PDFDocument, in folder: URL) throws -> PagesEdit {
+        let (base, found) = try PagesSources.open(from, unmark: false, in: folder)
+        return PagesEdit(base: base, pages: found.pages.enumerated().map { i, size in PagesPage(id: i, part: PagesPart(file: base, index: i, width: size.width, height: size.height), back: found.backs[i]) }, numbers: found.numbers, footer: found.footer)
+    }
+
+    /// A page cut, turned, on its own and on other paper, with a footer: the picture in the grid beside the finished PDF.
+    private static func shownAsWritten() async throws {
+        var edit = try Self.edit(PdfFile.open(sample(1)), in: ToolFolder.new()), footer = PagesFooter(), wrong: [String] = []
+        (footer.text, footer.colour) = ("A footer", Argb(0xFFE00000))
+        edit.footer = footer
+        // Its text begins near the left upper corner, so that a page turned or cut wrongly shows.
+        edit.pages[0].crop = PagesCrop(corners: Corners(CGRect(x: 40, y: 30, width: 400, height: 250)))
+        for (turn, size) in [(0, nil), (90, nil), (180, nil), (270, nil), (90, PagesSize.a5)] as [(Int, PagesSize?)] {
+            (edit.pages[0].turn, edit.pages[0].size, edit.pages[0].fit) = (turn, size, true)
+            let page = edit.pages[0], file = fresh()
+            try PdfFile.write(PagesFile.make(edit, .phone), to: file)
+            guard let picture = await PagesPictures().of(page, 600), let written = try image(PdfFile.open(file)) else { throw Wrong(what: "turned \(turn): no picture") }
+            let seen = UIGraphicsImageRenderer(size: picture.size).image { out in
+                picture.draw(at: .zero)
+                PagesLine.draw(PagesSetter.phone.on(0, of: 1, page.shown, nil, footer).lines, in: out.cgContext, scale: picture.size.width / page.shown.width)
+            }
+            let ours = try Look(seen, 400, 400), theirs = try Look(written, 400, 400)
+            for (what, colour) in [("text", { max($0, $1, $2) < 130 }), ("footer", red)] as [(String, (Int, Int, Int) -> Bool)] {
+                let a = ours.edges(colour), b = theirs.edges(colour)
+                let same = a.flatMap { a in b.map { b in [a.minX - b.minX, a.maxX - b.maxX, a.minY - b.minY, a.maxY - b.maxY].allSatisfy { abs($0) < 0.015 } } } ?? false
+                if !same { wrong.append("turned \(turn), \(size?.title ?? "own size"), \(what): shown at \(a.map { "\($0)" } ?? "nowhere"), in the PDF at \(b.map { "\($0)" } ?? "nowhere")") }
+            }
+            if abs(picture.size.width / picture.size.height - written.size.width / written.size.height) > 0.01 { wrong.append("turned \(turn): \(picture.size) and \(written.size)") }
+        }
+        try need(wrong.isEmpty, wrong.joined(separator: "; "))
+    }
+
+    /// PDFKit writes PDFs with a password, and copies the pages of one to open it. If the note on them were lost, new numbers would lie over the old ones.
+    private static func numbered() throws {
+        let folder = ToolFolder.new(), plain = fresh(), locked = fresh()
+        var edit = try Self.edit(PdfFile.open(sample(2)), in: folder), footer = PagesFooter()
+        footer.text = "Größe 漢字"
+        (edit.numbers, edit.footer, edit.pages[1].back) = (PagesNumbers(), footer, .plain(Argb(0xFFFFEECC)))
+        try PdfFile.write(PagesFile.make(edit, .phone), to: plain)
+        try PdfFile.write(PdfFile.open(plain), to: locked, password: "abc")
+        let written = try PdfFile.raw(PdfFile.open(locked, password: "abc")), first = written.pages()[0].dict
+        let again = try Self.edit(PdfFile.open(locked, password: "abc"), in: folder)
+        try need(again.numbers?.note == edit.numbers?.note && again.footer?.note == edit.footer?.note && again.pages.map(\.back) == edit.pages.map(\.back),
+                 "numbers \(again.numbers != nil), footer \(again.footer?.text ?? "none"), paper \(again.pages.map { $0.back != nil }); a page has \(first.keys.sorted()) and draws “\(String(decoding: (written.content(first) ?? Data()).prefix(120), as: UTF8.self))”")
+        let left = try PdfFile.open(again.base).page(at: 0)?.string ?? ""
+        try need(!left.contains("Größe"), "the old footer stays: \(left)")
     }
 
     // MARK: - Printing
@@ -481,6 +565,33 @@ enum ToolChecks {
         }
         let text = try await DocText.inPicture(image.cgImage)
         try need(text.contains("4711") && text.contains("chairs"), "“\(text)”")
+    }
+
+    /// Its footer is all that the PDF itself says; a page with a heading and a picture without words keeps its own.
+    private static func footer() async throws {
+        func file(_ own: String, _ words: [String]) throws -> URL {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            let scan = UIGraphicsImageRenderer(size: CGSize(width: 1190, height: 1600), format: format).image { ctx in
+                UIColor.white.setFill()
+                ctx.fill(CGRect(x: 0, y: 0, width: 1190, height: 1600))
+                for (i, line) in words.enumerated() { (line as NSString).draw(at: CGPoint(x: 100, y: 150 + i * 150), withAttributes: [.font: UIFont.systemFont(ofSize: 50)]) }
+            }
+            let to = fresh("pdf")
+            try UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 595, height: 842)).writePDF(to: to) { ctx in
+                ctx.beginPage()
+                scan.draw(in: CGRect(x: 0, y: 0, width: 595, height: 800))
+                (own as NSString).draw(at: CGPoint(x: 60, y: 810), withAttributes: [.font: UIFont.systemFont(ofSize: 12)])
+            }
+            return to
+        }
+        let scan = try file("Scanned with an app", ["Invoice 4711 for the garden", "Three chairs and a table", "To be paid by the end of March"])
+        let read = try await DocText.read(scan).joined()
+        try need(read.contains("4711") && read.contains("chairs"), "the scan says “\(read)”")
+        let reader = try TextReader(scan), own = await reader.own(0), page = try await reader.read(0, TextLanguages())
+        try need(own == nil && page.text.contains("4711"), "Get text says “\(page.text)”")
+        let title = try await DocText.read(try file("The garden in spring 2027", [])).joined()
+        try need(title == "The garden in spring 2027", "the title page says “\(title)”")
     }
 
     private static func office() async throws {
@@ -639,7 +750,9 @@ enum ToolChecks {
         }.write(to: photo)
         var side = try IdPictures.take(photo, into: work, .card, chosen: false)
         try need(side.size == size, "kept at \(side.size)")
-        try need(zip(side.corners.all, corners.all).allSatisfy { $0.far($1) < 40 }, "found at \(side.corners.all)")
+        let found = ScanImaging.load(side.file, maxPixels: 1000).flatMap { PaperFinder.find($0) { IdSide.fits($0, .card) } }
+        note = "found \(found?.way.rawValue ?? "nowhere")"
+        try need(zip(side.corners.all, corners.all).allSatisfy { $0.far($1) < 40 }, "\(note ?? "") at \(side.corners.all)")
         side.corners = corners
         var state = IdState()
         state.rounded = false
@@ -683,6 +796,7 @@ enum ToolChecks {
         for (kind, text) in [("CIQRCodeGenerator", "https://example.com/menu?table=12"), ("CICode128BarcodeGenerator", "PJ-20261223")] {
             for (edge, dark) in [(CGFloat(120), false), (0, false), (120, true)] {
                 let file = try code(kind, text, edge: edge, dark: dark), read = try await aside { try CodesReader.read(file) }
+                if edge > 0, !dark { note = (note.map { $0 + "; " } ?? "") + "\(kind): " + CodesReader.report(file) }
                 if read != text { wrong.append("\(kind), edge \(Int(edge)), \(dark ? "light on dark" : "dark on light"): \(read ?? "nothing")") }
             }
         }
@@ -690,7 +804,35 @@ enum ToolChecks {
         guard let text = try image(PdfFile.open(sample()))?.jpegData(compressionQuality: 0.9) else { throw Wrong(what: "no page") }
         try text.write(to: page)
         if let read = try await aside({ try CodesReader.read(page) }) { wrong.append("a page of text says \(read)") }
-        try need(wrong.isEmpty, wrong.joined(separator: "; "))
+        try need(wrong.isEmpty, (wrong + [note ?? ""]).joined(separator: "; "))
+    }
+
+    /// The dark edge of a number stays as near to its digits as it is wide: no thorns at the corners of a 1 or a 2.
+    private static func numbers() throws {
+        let format = UIGraphicsImageRendererFormat(), size = CGSize(width: 400, height: 200), font = UIFont.systemFont(ofSize: 100, weight: .bold)
+        format.scale = 1
+        for words in ["1", "2", "7", "12", "20"] {
+            let look = try Look(UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+                UIColor(red: 0, green: 0.8, blue: 0, alpha: 1).setFill()
+                ctx.fill(CGRect(origin: .zero, size: size))
+                CountInk.number(words, font, CGPoint(x: 200, y: 100), ctx.cgContext)
+            })
+            guard let white = look.edges({ r, g, b in r > 200 && b > 200 }), let dark = look.edges({ r, g, b in g < 150 && r < 100 }) else { throw Wrong(what: "\(words) isn't drawn") }
+            let far = [(white.minX - dark.minX) * 400, (dark.maxX - white.maxX) * 400, (white.minY - dark.minY) * 200, (dark.maxY - white.maxY) * 200]
+            try need(far.allSatisfy { $0 > 6 && $0 < 13 }, "\(words): the edge is \(far.map { Int($0.rounded()) }) wide")
+            try need(abs(white.midX - 0.5) < 0.03 && abs(white.midY - 0.5) < 0.05, "\(words) stands at \(white)")
+        }
+    }
+
+    /// A page of a scan and its filters: the small pictures don't wait for the large one.
+    private static func previews() async throws {
+        guard let file = await DocScanDemo.files().first else { throw Wrong(what: "no page") }
+        let page = DocScanPage(url: file.url), start = ContinuousClock.now
+        let large = Task { await ScanImaging.preview(page, edge: 1800) }
+        for filter in ScanFilter.allCases { try need(await ScanImaging.preview(page.with { $0.look = ScanLook(filter: filter) }, edge: 240) != nil, "no picture for \(filter.label)") }
+        let small = ContinuousClock.now - start
+        try need(await large.value != nil, "no large picture")
+        note = "\(ScanFilter.allCases.count) small ones after \(small.formatted(.units(allowed: [.milliseconds])))"
     }
 
     /// A closed shape on every sheet, as a PDF and as a picture with 300 dots an inch.

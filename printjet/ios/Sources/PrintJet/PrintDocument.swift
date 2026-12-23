@@ -18,9 +18,23 @@ final class PrintDocument {
     }
 
     private(set) var title: String
+    /// Whether it is a private document of My files, whose name isn't told to anybody; nil if nothing is known.
+    var isPrivate: Bool? { didSet { markCopies() } }
     private(set) var pages: [Page]
     /// Keeps the PDF documents that own the CGPDFPages alive.
     private var owners: [PDFDocument]
+    /// The files of these PDFs; those of a private document go with it, the others when PrintJet starts again.
+    private var copies: [Copy] = []
+
+    private final class Copy {
+        let url: URL
+        var goes = false
+        init(_ url: URL) { self.url = url }
+        deinit { if goes { try? FileManager.default.removeItem(at: url) } }
+    }
+
+    private func markCopies() { if isPrivate == true { for one in copies { one.goes = true } } }
+
     /// True when every page is a photo: photo sizes and layouts apply.
     var isPhotos: Bool { pages.allSatisfy { if case .image = $0 { true } else { false } } }
     var pageCount: Int { pages.count }
@@ -89,7 +103,9 @@ final class PrintDocument {
                 try? FileManager.default.removeItem(at: copy)
                 return nil
             }
-            return pdf(doc, title: title)
+            let made = pdf(doc, title: title)
+            made?.copies = [Copy(copy)]
+            return made
         }
         guard let photo = PhotoSource(file: copy, ownsFile: true) else { return nil }
         return PrintDocument(title: title, pages: [.image(photo)], owners: [])
@@ -116,6 +132,8 @@ final class PrintDocument {
     func append(_ other: PrintDocument) {
         pages += other.pages
         owners += other.owners
+        copies += other.copies
+        if other.isPrivate == true { isPrivate = true } else { markCopies() }
         if !title.hasSuffix("+ more") { title += " + more" }
         changed()
     }

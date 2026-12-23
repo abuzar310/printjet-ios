@@ -43,11 +43,18 @@ final class EditContent {
         var font: EditPdfFont
     }
 
+    /// What a marked part of a page is said to be.
+    private struct Told {
+        var text: String?
+        /// The letters in it can be read, which is better; or they couldn't, and this stands for all of them.
+        var isRead = false, isUsed = false
+    }
+
     /// What q keeps and Q brings back.
     private struct State {
         var to = PdfMatrix()
         var font: EditPdfFont?
-        var size = 0.0, letter = 0.0, word = 0.0, wide = 1.0, lead = 0.0, rise = 0.0, mode = 0
+        var size = 0.0, letter = 0.0, word = 0.0, wide = 1.0, lead = 0.0, rise = 0.0, mode = 0, stroke = 1.0
         var fill = Ink(), line = Ink()
     }
 
@@ -64,6 +71,19 @@ final class EditContent {
     private let hidden: Set<Int>
     private var fonts: [Int: EditPdfFont] = [:]
     private var runs: [Run] = []
+    /// Where something is written that can't be read.
+    private var gaps: [(at: CGPoint, end: CGPoint)] = []
+    /// Where text is seen, and in which font, also if its letters can't be read.
+    struct Written {
+        var at: CGPoint
+        var end: CGPoint
+        var angle: CGFloat
+        var size: CGFloat
+        var font: EditPdfFont
+        /// Its edges are drawn as well, so that it looks bold.
+        var isThick: Bool
+    }
+    private(set) var written: [Written] = []
     private var pictures: [EditPiece] = []
     /// How far each text command moves on, in the units of TJ; missing if that isn't known.
     private(set) var moves: [EditPlace: Double] = [:]
@@ -95,6 +115,8 @@ final class EditContent {
         var text: PdfMatrix? = PdfMatrix(), row = PdfMatrix()
         /// For each part that is marked, whether it is seen.
         var marked: [Bool] = []
+        /// What each of them says it is, for letters that can't be read. Browsers write so what a font swaps another shape in for.
+        var told: [Told] = []
         func next(_ x: Double, _ y: Double) { (row, text) = { ($0, $0) }(PdfMatrix(x: x, y: y).then(row)) }
 
         EditCommands(content).eachWithPlace { command, all, range in
@@ -105,6 +127,7 @@ final class EditContent {
             case "q": kept.append(s)
             case "Q": if let last = kept.popLast() { s = last }
             case "cm" where v.count == 6: s.to = PdfMatrix(a: v[0], b: v[1], c: v[2], d: v[3], x: v[4], y: v[5]).then(s.to)
+            case "w" where v.count == 1: s.stroke = v[0]
             case "BT": (text, row) = (PdfMatrix(), PdfMatrix())
             case "Tf": (s.font, s.size) = (font(from("Font", all.first?.name)), v.last ?? 0)
             case "gs":
@@ -124,16 +147,25 @@ final class EditContent {
             case "Tj", "'", "\"", "TJ":
                 if command == "\"", v.count == 2 { (s.word, s.letter) = (v[0], v[1]) }
                 if command == "'" || command == "\"" { next(0, -s.lead) }
-                write(command == "TJ" ? all.first?.array ?? [] : all.suffix(1), here, s, &text, shows: shows && !marked.contains(false))
+                var own = Told()
+                let i = told.lastIndex { $0.text != nil && !$0.isRead }
+                if let i { own = told[i] }
+                write(command == "TJ" ? all.first?.array ?? [] : all.suffix(1), here, s, &text, &own, shows: shows && !marked.contains(false))
+                if let i { told[i] = own }
             case "g", "rg", "k": s.fill = Ink(kind: .name(["g": "DeviceGray", "rg": "DeviceRGB"][command] ?? "DeviceCMYK"), colour: Self.colour(v))
             case "G", "RG", "K": s.line = Ink(kind: .name(["G": "DeviceGray", "RG": "DeviceRGB"][command] ?? "DeviceCMYK"), colour: Self.colour(v))
             case "cs": s.fill = Ink(kind: from("ColorSpace", all.first?.name) ?? all.first ?? .null, colour: .black)
             case "CS": s.line = Ink(kind: from("ColorSpace", all.first?.name) ?? all.first ?? .null, colour: .black)
             case "sc", "scn": s.fill.colour = colour(v, in: s.fill.kind)
             case "SC", "SCN": s.line.colour = colour(v, in: s.line.kind)
-            case "BMC": marked.append(true)
+            case "BMC":
+                marked.append(true)
+                told.append(Told())
             case "BDC": marked.append(isShown(all.count == 2 && all[0].name == "OC" ? from("Properties", all[1].name) : nil))
-            case "EMC": _ = marked.popLast()
+                told.append(Told(text: all.last.flatMap { $0.dict ?? from("Properties", $0.name).map { pdf[$0].dict } }?["ActualText"].flatMap { pdf[$0].object.text }))
+            case "EMC":
+                _ = marked.popLast()
+                _ = told.popLast()
             case "BI":
                 let command = content.subdata(in: range), own = Self.settings(command)
                 if shows, !marked.contains(false), (own["IM"] ?? own["ImageMask"]) != .bool(true) { picture(here, s, command, resources) }
@@ -182,15 +214,17 @@ final class EditContent {
         var text: String
     }
 
-    private func write(_ parts: [PdfObject], _ here: EditPlace, _ s: State, _ text: inout PdfMatrix?, shows: Bool) {
+    private func write(_ parts: [PdfObject], _ here: EditPlace, _ s: State, _ text: inout PdfMatrix?, _ told: inout Told, shows: Bool) {
         guard let font = s.font, s.size != 0 else {
             text = nil
             return
         }
-        var way = 0.0, letters: [Placed]? = [], out = ""
+        var way = 0.0, letters: [Placed]? = [], out = "", isGap = false
         let start = text.map { PdfMatrix(a: s.size * s.wide, d: s.size, y: s.rise).then($0).then(s.to) }
         let from = start.map { point($0) } ?? .zero, along = start.map { point($0, 1, 0).from(from) } ?? .zero, up = start.map { point($0, 0, 1).from(from) } ?? .zero
-        let angle = atan2(along.y, along.x) * 180 / .pi, high = hypot(up.x, up.y), spaced = s.letter / s.size * hypot(along.x, along.y)
+        let angle = atan2(along.y, along.x) * 180 / .pi, long = hypot(along.x, along.y)
+        // Letters that lean are longer than they are high.
+        let high = long > 0 ? abs(along.x * up.y - along.y * up.x) / long : hypot(up.x, up.y), spaced = s.letter / s.size * long
         /// Room for a space between two letters, more than what is between all of them.
         func gap(_ a: CGPoint, _ b: CGPoint, _ spaced: CGFloat) -> Bool { b.from(a).turned(-angle).x - spaced > high * 0.2 }
         for part in parts {
@@ -198,6 +232,7 @@ final class EditContent {
             guard let bytes = part.bytes else { continue }
             guard let all = font.letters(bytes) else {
                 // Nobody knows where the rest of this line is.
+                if start != nil, shows, s.mode != 3, s.mode != 7, !bytes.isEmpty { gaps.append((from, from)) }
                 text = nil
                 return
             }
@@ -207,7 +242,10 @@ final class EditContent {
                     if let last = letters?.last, gap(last.end, at, spaced), !out.hasSuffix(" "), letter != " " { out += " " }
                     out += letter
                     letters?.append(Placed(at: at, end: end, text: letter))
-                } else { letters = nil }
+                } else {
+                    letters = nil
+                    if !one.isSpace { isGap = true }
+                }
                 way += one.wide * s.size + s.letter + (one.isSpace ? s.word : 0)
             }
         }
@@ -215,7 +253,21 @@ final class EditContent {
         guard let old = text else { return }
         text = PdfMatrix(x: way * s.wide).then(old)
         // Unseen text, mirrored text, and letters that can't be read are left alone.
-        guard shows, s.mode != 3, s.mode != 7, let letters, let first = letters.first, let last = letters.last, along.x * up.y - along.y * up.x < 0 else { return }
+        guard shows, s.mode != 3, s.mode != 7, along.x * up.y - along.y * up.x < 0 else { return }
+        let thick = s.mode % 4 == 2 && s.fill.colour == s.line.colour && s.stroke * point(s.to, 1, 0).far(point(s.to)) > high * 0.01
+        let to = start.map { point($0, way / s.size, 0) } ?? from
+        written.append(Written(at: from, end: to, angle: angle, size: high, font: font, isThick: thick))
+        if let said = told.text, told.isUsed || letters == nil {
+            // In the order of the page, as letters are found on it.
+            runs.append(Run(place: here, text: told.isUsed ? "" : said.runsLeft ? said.asRead : said, at: from, end: to, angle: angle, size: high, colour: (s.mode % 4 == 1 ? s.line : s.fill).colour, font: font))
+            told.isUsed = true
+            return
+        }
+        guard let letters, let first = letters.first, let last = letters.last else {
+            if isGap { gaps.append((from, to)) }
+            return
+        }
+        told.isRead = true
         var run = Run(place: here, text: out, at: first.at, end: last.end, angle: angle, size: high, colour: (s.mode % 4 == 1 ? s.line : s.fill).colour, font: font)
         if out.runsLeft {
             let placed = letters.sorted { $0.at.from(first.at).turned(-angle).x < $1.at.from(first.at).turned(-angle).x }
@@ -254,6 +306,11 @@ final class EditContent {
             }
             let read = text.endTrimmed.asRead.endTrimmed, size = first.size, w = last.end.from(first.at).turned(-first.angle).x, high = size * (Self.above + Self.below)
             guard !read.isEmpty, w > 0 else { return nil }
+            // It would stay on the page alone, and be missing in what is written instead.
+            guard !gaps.contains(where: { gap in
+                let a = gap.at.from(first.at).turned(-first.angle), b = gap.end.from(first.at).turned(-first.angle)
+                return abs(a.y) < size * 0.2 && max(a.x, b.x) > -size * 0.1 && min(a.x, b.x) < w + size * 0.1
+            }) else { return nil }
             let middle = first.at.plus(CGPoint(x: w / 2, y: high / 2 - size * Self.above).turned(first.angle))
             return EditPiece(
                 box: EditItem(id: 0, page: page, x: middle.x, y: middle.y, w: w, h: high, look: .patch(.white), angle: first.angle), places: Set(line.map(\.place)),

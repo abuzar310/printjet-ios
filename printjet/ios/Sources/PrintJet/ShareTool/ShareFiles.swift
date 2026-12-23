@@ -54,7 +54,8 @@ enum SharePrint {
 
     /// Opens [file], which was made for printing, on the print screen. That has its own copy of a PDF: a private one doesn't lie around, unless it is one of [given].
     static func show(_ file: URL, given: [URL], state: AppState) {
-        WebText.shared.handle(file, state: state)
+        let secrets = given.map { Library.shared.secrecy(of: $0) }
+        WebText.shared.handle(file, state: state, secret: secrets.contains(true) ? true : secrets.contains(nil) ? nil : false)
         if !given.contains(file), ToolFolder.holds(file), file.pathExtension.lowercased() == "pdf" { try? FileManager.default.removeItem(at: file) }
     }
 
@@ -92,17 +93,25 @@ struct ShareOut: UIViewControllerRepresentable {
     var files: [URL]
     /// For an e-mail.
     var subject: String
+    /// Of the documents that are shared, for the pages saved.
+    var pages = 0
     var onDone: () -> Void
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
         let sheet = UIActivityViewController(activityItems: files.map { ShareOutItem($0, subject) }, applicationActivities: nil)
         // "Save Image" ends an app that hasn't said in its Info.plist why it wants to.
         if Bundle.main.object(forInfoDictionaryKey: "NSPhotoLibraryAddUsageDescription") == nil { sheet.excludedActivityTypes = [.saveToCameraRoll] }
-        sheet.completionWithItemsHandler = { _, done, _, _ in if done { onDone() } }
+        sheet.completionWithItemsHandler = { [files, pages, onDone] activity, done, _, _ in
+            Eco.shared.shared(activity, done, files, pages: pages)
+            if done { onDone() }
+        }
+        context.coordinator.began(files)
         return sheet
     }
 
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+    func makeCoordinator() -> GivenAway { GivenAway() }
+    static func dismantleUIViewController(_ controller: UIActivityViewController, coordinator: GivenAway) { coordinator.ended() }
 }
 
 private final class ShareOutItem: NSObject, UIActivityItemSource {

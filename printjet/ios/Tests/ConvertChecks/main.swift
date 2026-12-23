@@ -83,6 +83,14 @@ p = made {
 }
 same("a broken word is put together", texts(p.blocks()), ["This is a line of text that runs to the end with a document that nobody has read."])
 
+p = made {
+    $0.at(50, 100, "This is a line of text that runs to the end with Nord\u{AD}")
+    $0.at(50, 113, "See, and a hy\u{AD} phen")
+    $0.at(50, 160, "Lost half\u{AD}")
+}
+same("a soft hyphen always joins its halves", texts(p.blocks()), ["This is a line of text that runs to the end with NordSee, and a hy phen", "Lost half-"])
+same("where lines stay lines it is seen", p.plain, "This is a line of text that runs to the end with Nord-\nSee, and a hy phen\nLost half-")
+
 let address = ["Ann Example", "12 Long Garden Street", "London"]
 p = made { p in for (i, l) in address.enumerated() { p.at(50, 100 + 13 * Double(i), l) } }
 same("an address keeps its lines", texts(p.blocks()), address)
@@ -150,6 +158,26 @@ p = made { p in
 same("cells of several lines stay whole", cells(p.blocks().first), [["Item", "Number", "Price"], ["A rose that climbs, two years old", "12", "250.00"], ["Spade", "1", "8.00"], ["Soil for the roses", "3", "9.00"]])
 same("the text below isn't in it", texts(Array(p.blocks().dropFirst())), ["Below the table the text goes on across all of its columns."])
 
+// Tables that stand right above each other: who the bill is for, what was bought, the sums.
+let head = [["Number of the bill", "4711"], ["Day it was written", "12 May"], ["To be paid until", "30 May"]], sums = [["All of it without tax", "307.75"], ["To be paid", "366.22"]]
+let items = [["No.", "What", "Number", "Price"], ["1", "Garden chair", "2", "99.00"], ["2", "Lamp", "", "8.75"], ["3", "Window", "1", "200.00"]]
+func bill(_ parts: [([[String]], [Double])]) -> Page {
+    made { p in
+        var y = 100.0
+        for (rows, at) in parts { for row in rows { for (c, t) in row.enumerated() where !t.isEmpty { p.at(at[c], y, t) }; y += 15 } }
+    }
+}
+let two = [50.0, 350], four = [50.0, 90, 250, 350]
+var stacked = bill([(head, two), (items, four), (sums, two)]).blocks()
+same("a table right below a narrower one", stacked.prefix(2).map { cells($0) }, [head, items])
+same("and the sums below it", texts(Array(stacked.dropFirst(2))), sums.map { $0.joined(separator: "\t") })
+let long30 = (1...30).map { ["day \($0)", "\($0 * 7) km"] }
+same("a short one below a long one", bill([(long30, [50, 250]), (items, four)]).blocks().map { cells($0) }, [long30, items])
+let heads = [["What was bought", "Price of one piece"], ["in this year", "without tax"], ["by the garden", "in euros"]], prices = [["Chair", "€", "49.50"], ["Lamp", "€", "8.75"], ["Window", "€", "200.00"], ["Paint", "€", "3.25"]]
+same("a sign apart from its number is no column", bill([(heads, [50, 250]), (prices, [50, 250, 290])]).blocks().map { cells($0) }, [heads + prices.map { [$0[0], "€ " + $0[2]] }])
+let names = [["Ann", "Example", "12 Long Street", "London"], ["Bob", "Sample", "3 Short Street", "Leeds"], ["Cat", "Other", "5 New Road", "York"]]
+same("one line of heads stays with its table", bill([([["Name of the person", "Where they live now"]], [50, 250]), (names, [50, 90, 250, 340])]).blocks().count, 1)
+
 // Gaps of one and a half letters part cells, those of one letter don't.
 p = made { p in
     for (r, row) in [["Tea", "12", "3.00"], ["Jam", "14", "4.50"], ["Oat", "11", "2.75"]].enumerated() { for (c, t) in row.enumerated() { p.at([50, 80, 105][c], 100 + 15 * Double(r), t) } }
@@ -175,6 +203,35 @@ p = made { p in
 let inOrder = p.plain.components(separatedBy: "\n")
 same("a title over the columns", inOrder[0], "A title over both of the columns that is really quite long and wide")
 same("columns of text are read one after the other", inOrder.dropFirst().map { $0.components(separatedBy: " is")[0] }, (0...5).map { "left \($0)" } + (0...7).map { "right \($0)" })
+
+p = made { p in
+    for (r, row) in [["Item", "Notes"], ["Lamp", "stands in the gar\u{AD}"], ["", "den house"], ["Oil", "docu-"], ["", "ment"]].enumerated() { for (c, t) in row.enumerated() where !t.isEmpty { p.at(50 + 150 * Double(c), 100 + 13 * Double(r), t) } }
+}
+same("words broken in a cell", ConvertSheets.of([p.page()])[0].map { $0.map(\.text) }, [["Item", "Notes"], ["Lamp", "stands in the garden house"], ["Oil", "document"]])
+
+// A list of a whole year on one long page. Below it, lines with gaps that only look like a part of it.
+p = made { p in
+    for r in 0..<800 { for c in 0..<6 { p.at(50 + 90 * Double(c), 100 + 15 * Double(r), "cell\(r % 7)") } }
+    for r in 800..<900 { p.at(50 + 30 * Double(r * 7 % 5), 100 + 15 * Double(r), "Some more words in a longer line"); p.at(300 + 30 * Double(r * 11 % 7), 100 + 15 * Double(r), "\(r) and more") }
+}
+let below = ConvertLayout.parts(p.page()).map { part -> Int in
+    switch part {
+    case .lines(let rows): rows.count
+    case .table(let rows): rows.count
+    }
+}
+same("the table ends where its columns do", [below.first, below.reduce(0, +)], [800, 900])
+
+p = made { p in for r in 0..<1600 { for c in 0..<6 { p.at(50 + 90 * Double(c), 100 + 15 * Double(r), "cell\(r % 7)") } } }
+// In processor time: other programs may keep this one waiting. The old way took 19 seconds.
+let begun = clock(), long = p.blocks(), took = Double(clock() - begun) / Double(CLOCKS_PER_SEC)
+same("a table of 1600 lines", cells(long.first).count, 1600)
+same("within seconds (\(took))", took < 15, true)
+// Many tables right below each other on it.
+p = made { p in for r in 0..<800 { for (c, x) in (r / 5 % 2 == 0 ? [50.0, 300] : [50, 130, 300, 400]).enumerated() { p.at(x, 100 + 15 * Double(r), r / 5 % 2 == 0 && c == 0 ? "a cell as wide as two" : "cell\(r)") } } }
+let since = clock(), tables = p.blocks(), spent = Double(clock() - since) / Double(CLOCKS_PER_SEC)
+same("tables of five lines", tables.map { cells($0).count }, Array(repeating: 5, count: 160))
+same("within seconds, too (\(spent))", spent < 15, true)
 
 // MARK: - From right to left
 
@@ -208,6 +265,34 @@ let shown = [
 ]
 for (text, page) in shown { same("numbers and Western words in it keep their order", ConvertLayout.word(page.map(String.init)), text) }
 
+// Letters in the PDF's order, each with where it stands: Hebrew and Arabic can be written from either side.
+func placed(_ letters: [(String, Double?)]) -> String { ConvertLayout.word(letters.map { (text: $0.0, at: $0.1) }) }
+let salam: [(String, Double?)] = [("س", 40), ("ل", 30), ("ا", 30), ("م", 20)]
+same("lam and alef share a place", placed(salam), "سلام")
+same("or only the first has one", placed([("س", 40), ("ل", 30), ("ا", nil), ("م", 20)]), "سلام")
+same("written as it is seen", placed([("م", 20), ("ل", 30), ("ا", 30), ("س", 40)]), "سلام")
+same("with the shapes of letters", placed([("ﺳ", 40), ("ﻼ", 30), ("ﻡ", 20)]), "سلام")
+same("lam and alef turned round with the others", [placed([("س", 40), ("ا", 30), ("ل", 30), ("م", 20)]), placed([("م", 20), ("ا", 30), ("ل", 30), ("س", 40)]), placed([("ا", 30), ("ل", 30)])], ["سلام", "سلام", "لا"])
+same("other alefs, and two signs", [placed([("أ", 30), ("ل", 30), ("م", 20)]), placed([("ا", 40), ("ل", 35), ("م", 20)])], ["لأم", "الم"])
+let shadda = "\u{651}", fatha = "\u{64E}"
+same("a mark goes with the letter it stands over", [
+    placed([("س", 40), (shadda, 40.4), ("ل", 30), ("ا", 30), ("م", 20)]), placed([(shadda, 40.4), ("س", 40), ("ل", 30), ("ا", 30), ("م", 20)]),
+    placed([("م", 20), ("ل", 30), ("ا", 30), ("س", 40), (shadda, 40.4)]), placed([("م", 20), ("ل", 30), ("ا", 30), (shadda, 40.4), ("س", 40)]),
+    placed([(shadda, nil), ("س", 40), ("ل", 30), ("ا", 30), ("م", 20)]), placed([("س", 40), (shadda, nil), ("ل", 30), ("ا", 30), ("م", 20)]),
+], Array(repeating: "س" + shadda + "لام", count: 6))
+func mended(_ letters: [(String, Double?)]) -> String { ConvertLayout.mended(letters.map { (text: $0.0, at: $0.1) }) }
+same("put into order by PDFKit", [mended([(shadda, 40.4), ("س", 40), ("ا", 30), ("ل", 30), ("م", 20)]), mended([("س", 1), ("ا", 2), ("ل", 3)]), mended([("ا", nil), ("ﻻ", nil)])], ["س" + shadda + "لام", "سال", "الا"])
+same("several marks", placed([("س", 40), (fatha, 40.2), (shadda, 40.2), ("م", 20), (fatha, 20.1)]), "س" + fatha + shadda + "م" + fatha)
+same("a word in reading order stays", placed([("ש", 40), ("ל", 30), ("ו", 20), ("ם", 10)]), "שלום")
+same("one that starts with its number", placed([("3", 20), ("+", 30), ("4", 40), ("ש", 10)]), "3+4ש")
+same("a number is as it is seen", [placed("1234567-03".enumerated().map { (String($1), Double($0 < 7 ? $0 + 3 : $0 == 7 ? 2 : $0 - 8)) }), placed([("(", 1), ("3", 2), (")", 3)])], ["03-1234567", "(3)"])
+same("Western words stay", placed([("a", 30), ("-", 20), ("1", 10)]), "a-1")
+same("nothing is lost without places", placed([("ש", nil), ("ל", nil), ("5", nil)]), "של5")
+same("a list's sign from a font of signs", placed([("\u{F0B7}", 5)]), "•")
+same("several of them aren't", ConvertLayout.plain("\u{F0B7}\u{F0B7}"), "\u{F0B7}\u{F0B7}")
+same("a small two stays small", ConvertLayout.plain("m²ﬁ\u{2}"), "m²fi")
+same("a soft hyphen counts at the end", [ConvertLayout.plain("do\u{AD}cu\u{AD}"), ConvertLayout.plain("\u{AD}")], ["docu\u{AD}", ""])
+
 let left = "5 \u{05E8}\u{05D5}\u{05E4}\u{05D9}\u{05E1} \u{05DC}\u{05E9} \u{05D4}\u{05DB}\u{05D5}\u{05E8}\u{05D0} \u{05D4}\u{05E8}\u{05D5}\u{05E9} \u{05EA}\u{05D0}\u{05D6} "
 let lines = [
     ("\u{05D1}\u{05E9}\u{05E0}\u{05EA} 2024 \u{05D4}\u{05D9}\u{05D5} 12 \u{05D7}\u{05D1}\u{05E8}\u{05D9}\u{05DD}", "\u{05DD}\u{05D9}\u{05E8}\u{05D1}\u{05D7} 12 \u{05D5}\u{05D9}\u{05D4} 2024 \u{05EA}\u{05E0}\u{05E9}\u{05D1}"),
@@ -217,6 +302,10 @@ let lines = [
     ("\u{05D7}\u{05DC}\u{05E7} (3) \u{05DE}\u{05EA}\u{05D5}\u{05DA} 12", "12 \u{05DA}\u{05D5}\u{05EA}\u{05DE} (3) \u{05E7}\u{05DC}\u{05D7}"),
 ]
 for (text, page) in lines { same("numbers in a line from the right keep their places", made { $0.shown(page, right: 500, 100) }.plain, text) }
+
+// Typed "03-1234567", Unicode's rules show it the wrong way round after Arabic; most programs are told not to.
+let phone = made { $0.words = [("هاتف", 200.0, 230.0), ("03-1234567", 140, 195)].map { ConvertWord(text: $0.0, left: $0.1, right: $0.2, middle: 100, size: 10) } }
+same("a telephone number beside Arabic", phone.plain, "هاتف \u{200E}03-1234567")
 
 let hebrew = [["מוצר", "כמות", "מחיר"], ["לחם", "3", "12.50"], ["חלב", "2", "6.90"]]
 let hebrewTable = made { p in
@@ -255,6 +344,23 @@ func value(_ t: [String], _ locale: String = "en_GB") -> Double? { ConvertNumber
 same("the document tells which sign is which", [value(["Price", "12,50", "1.234"]), value(["1.234,56"]), value(["1,234.56"], "de_DE")], [1234, 1234, 1.234])
 same("nothing to go by: as in this country", [value(["1.234"], "de_DE"), value(["1.234"])], [1234, 1.234])
 
+/// What [amount] comes to beside [others]; the same is checked on Android (CellsTest.kt).
+func amount(_ amount: String, _ others: String..., locale: String = "de_DE") -> Double? { ConvertNumbers.of(others + [amount], locale: Locale(identifier: locale)).cell(amount).number }
+same("a date in every row", amount("1.250 €", "12.05.26", "13.05.26"), 1250)
+same("elsewhere too", amount("1.250 €", "12.05.2026", "13.05.2026", locale: "en_GB"), 1250)
+same("days without a year", amount("1.250 €", "12.05", "13.05", "14.05", locale: "en_GB"), 1250)
+same("sections", amount("1.250 €", "1.1", "1.2", "1.3", locale: "en_GB"), 1250)
+same("other amounts tell", amount("2.500", "12.05.2026", "13.05.2026", "-850,00", "-49,50", locale: "en_GB"), 2500)
+same("and the amount itself", amount("-850,00", "12.05.2026", "13.05.2026", "14.05.2026", locale: "en_GB"), -850)
+same("one number against sections", amount("2.500", "1.1", "1.2", "1.3", "7,5", locale: "en_GB"), 2500)
+same("times and versions", amount("2.500", "1.2.3", "10.15.7", "192.168.0.1"), 2500)
+same("a sign that comes twice parts thousands", [amount("1.234.567", locale: "en_GB"), amount("1,234,567")], [1_234_567, 1_234_567])
+same("no thousands begin with a nought", amount("0.125"), 0.125)
+same("money has no three decimals", amount("$1,250"), 1250)
+same("the price of a litre, next to what it came to", amount("1,459 €", "58,36 €", locale: "en_GB"), 1.459)
+same("an English list of small numbers stays one", amount("3.5", "2.1", "12.05"), 3.5)
+same("with one that is sure", amount("12.05", "8.99", "1,459.00"), 12.05)
+
 // MARK: - Turned pages
 
 // A word 30 wide and 10 high near the left upper corner of what shows of a page, 200 by 300, as it lies in the page's own points.
@@ -268,6 +374,59 @@ same("a line along the page", place(.along, corner), [5, 35, 12, 10])
 same("up its left side, from the bottom", place(.up, CGRect(x: 7, y: 265, width: 10, height: 30)), [5, 35, 12, 10])
 same("down its right side, from the top", place(.down, CGRect(x: 183, y: 5, width: 10, height: 30)), [5, 35, 12, 10])
 same("upside down, from the right lower corner", place(.over, CGRect(x: 165, y: 283, width: 30, height: 10)), [5, 35, 12, 10])
+
+// A line from the right: its words in the order they are read, each in the pieces it is shown in from the right. Signs without
+// width are dots that the font draws apart from their letters, lying over them.
+let dots = ",)\"$\\"
+func laid(_ words: [[String]], over: Bool = false) -> [[ConvertLine.Letter]] {
+    var x = 500.0
+    return words.map { word in
+        defer { x -= 3 }
+        return word.flatMap { piece -> [ConvertLine.Letter] in
+            let isRight = ConvertLayout.hasRtl(piece), wide = 5 * Double(piece.count), from = x
+            if !isRight { x -= wide }
+            return piece.enumerated().map { i, sign in
+                var box = CGRect(x: from - wide + 5 * Double(i), y: 95, width: 5, height: 10)
+                if isRight, dots.contains(sign) { box = CGRect(x: x + 2, y: 93, width: 1, height: 1) } else if isRight {
+                    x -= 5
+                    box.origin.x = x
+                }
+                return (String(sign), over ? CGRect(x: 600 - box.maxX, y: 800 - box.maxY, width: box.width, height: box.height) : box)
+            }
+        }
+    }
+}
+func said(_ line: [[ConvertLine.Letter]]) -> String {
+    let way = ConvertLine(line), size = CGSize(width: 600, height: 800)
+    return way.isMuddled ? "as it is" : made { p in
+        p.words = line.map { letters in
+            let at = way.way.place(letters.reduce(CGRect.null) { $0.union($1.box!) }, size)
+            return ConvertWord(text: way.text(letters, size), left: at.left, right: at.right, middle: 100, size: 10)
+        }
+    }.plain
+}
+let call = [["سلام"], ["رقم"], ["الهاتف"], ["03", "-", "1234567"], ["في"], ["البيت"]], calls = call.map { $0.joined() }.joined(separator: " ")
+let apart = [["سلام"], ["رف,م"], ["الهاں,ف"], ["03", "-", "1234567"], ["ف)ى"], ["الٮ$ٮ\"ں\\"]]
+same("a number shown the other way round doesn't turn its line", said(laid(call)), calls)
+same("nor with dots apart from their letters", said(laid(apart)), apart.map { $0.joined() }.joined(separator: " "))
+same("a number told to stay as it is", said(laid(call.map { $0.count > 1 ? [$0.joined()] : $0 })), calls.replacingOccurrences(of: "03", with: ConvertLayout.leftMark + "03"))
+same("on a page that stands on its head", [said(laid(call, over: true)), said(laid(apart, over: true))], [calls, apart.map { $0.joined() }.joined(separator: " ")])
+same("letters that come as they are seen", said(laid(call).reversed().map { $0.sorted { $0.box!.minX < $1.box!.minX } }), calls)
+var wrong = laid(apart)
+wrong[3] = zip(wrong[3], wrong[3].reversed()).map { (text: $0.text, box: $1.box) }
+same("places that contradict each other leave the line as it is", said(wrong), "as it is")
+wrong = laid(call.map { $0.count > 1 ? [$0.joined()] : $0 })
+wrong[3] = zip(wrong[3], wrong[3].reversed()).map { (text: $0.text, box: $1.box) }
+same("a whole number from the right beside healthy words", said(wrong), "as it is")
+wrong = laid(call.filter { $0.count == 1 }).map { word in word.enumerated().map { (text: $1.text, box: word[$0 ^ 1 < word.count ? $0 ^ 1 : $0].box) } }
+same("letters here and there, too", said(wrong), "as it is")
+func turned(_ line: [[ConvertLine.Letter]], _ way: ConvertWay) -> ConvertLine {
+    ConvertLine(line.map { $0.map { text, box in (text, box.map { way == .up ? CGRect(x: $0.minY, y: 600 - $0.maxX, width: $0.height, height: $0.width) : CGRect(x: 800 - $0.maxY, y: $0.minX, width: $0.height, height: $0.width) }) } })
+}
+same("up and down the side of a page", [turned(laid(call), .up), turned(laid(apart), .down), turned(laid(call.filter { $0.count == 1 }), .up)].map { "\($0.way) \($0.order == .read) \($0.isMuddled)" }, ["up true false", "down true false", "up true false"])
+let garden = "garden".enumerated().map { (text: String($1), box: Optional(CGRect(x: 100 + 5 * Double($0), y: 95, width: 5, height: 10))) }
+same("Western words", [ConvertLine([garden]).way, ConvertLine([zip(garden, garden.reversed()).map { ($0.text, $1.box) }]).way, turned([garden], .up).way, turned([garden], .down).way, ConvertLine([[("a", nil), ("b", nil), ("c", nil)]]).way], [.along, .over, .up, .down, .along])
+same("dots stay with their letters in Get text", ConvertLayout.mended(laid(apart)[2].map { (text: $0.text, at: Double($0.box!.midX)) }), "الهاں,ف")
 
 // MARK: - What Get text knows
 
@@ -289,6 +448,37 @@ same("a typed cell is as large as text, not as its cell", known.words[6].size, 1
 same("nor as wide", known.words[6].right < 340, true)
 same("read before means not exact", known.exact, false)
 same("the table stays one", ConvertLayout.plain(known).contains("Apples\t12\nPears\ttyped"), true)
+
+// A scan with a stamp on it has a little text of its own.
+func said(_ n: Int, _ text: String = "word") -> ConvertWords { ConvertWords(words: (0..<n).map { ConvertWord(text: text, left: Double($0), right: 1, middle: 1, size: 10) }, exact: true) }
+same("letters are counted, not signs", said(3, "a-1 é…").count, 9)
+same("a stamp is little", [said(5).isLittle, said(49).isLittle, said(50).isLittle], [true, true, false])
+same("what was read counts if it says clearly more", said(5).or(said(40)).count, 160)
+same("a few more letters are only misread", said(40).or(said(45)).count, 160)
+same("nor does it count if nothing was read", said(5).or(said(0)).count, 20)
+
+fonts()
+
+// MARK: - What gets lost
+
+same("a TIFF of a fax", ConvertPages.among([1728, 2200, 1728]), [0, 1, 2])
+same("one with a small copy to be shown in lists", ConvertPages.among([4000, 160]), [0])
+same("one that can't be read", ConvertPages.among([0, 0]), [])
+same("no page is missing", ConvertPages.missing([]), [])
+same("one", ConvertPages.missing([6]), ["Page 7 couldn't be read and is missing."])
+same("three", ConvertPages.missing([1, 6, 8]), ["Pages 2, 7 and 9 couldn't be read and are missing."])
+same("many", ConvertPages.missing(Array(0..<30)), ["30 pages couldn't be read and are missing."])
+
+func lacks(_ rtf: String) -> [String] { ConvertRtf.lacks(Data("{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Helvetica;}}\(rtf)\\par}".utf8)) }
+same("an RTF of words", lacks("\\f0\\fs24 Some \\'e4 words \\\\pict \\{ \\}"), [])
+same("a picture", lacks("Before {\\*\\shppict{\\pict\\pngblip 89504e47}} after"), ["Its pictures aren't in the PDF."])
+same("one in bytes, with brackets among them", lacks("{\\pict\\wmetafile8\\bin6 {{\\\\{}{\\header }\\trowd"), ["Its pictures aren't in the PDF.", "Its tables are there as plain text."])
+same("the dots of a list", lacks("{\\*\\listpicture{\\pict\\pngblip 89}} One"), [])
+same("an empty head", lacks("{\\header \\pard\\plain\\par }Text"), [])
+same("a head", lacks("{\\headerl \\pard Our shop\\par}Text"), ["Its headers and footers aren't in the PDF."])
+same("a page number", lacks("{\\footer\\qc\\chpgn}Text"), ["Its headers and footers aren't in the PDF."])
+same("all of it", lacks("{\\header {\\pict 00}}{\\pict 00}\\trowd\\cellx100 a\\cell\\row"), ["Its pictures, headers and footers aren't in the PDF.", "Its tables are there as plain text."])
+same("one that breaks off", [lacks("{\\header"), ConvertRtf.lacks(Data()), ConvertRtf.lacks(Data("\\".utf8)), ConvertRtf.lacks(Data("{\\bin99".utf8))], [[], [], [], []])
 
 // MARK: - What can become what
 
@@ -418,6 +608,10 @@ try await ConvertXlsx.write(ConvertSheets.of(texts: [[["Our prices"], ["Tea", "1
 let book = out.appendingPathComponent("book.xlsx"), sheets = ConvertBook.sheets(book)
 same("a workbook's sheets, without the hidden one", sheets.count, 2)
 for (i, sheet) in sheets.enumerated() { try ConvertBook.copy(book, as: sheet, to: out.appendingPathComponent("book\(i + 1).xlsx")) }
+let strange = out.appendingPathComponent("strange.xlsx")
+same("a workbook that calls its main part something else", ConvertBook.sheets(strange).count, 2)
+try ConvertBook.copy(strange, as: ConvertBook.sheets(strange)[1], to: work.appendingPathComponent("one.xlsx"))
+same("its copy has only that sheet", ConvertBook.sheets(work.appendingPathComponent("one.xlsx")).count, 1)
 same("nothing else has sheets", ConvertBook.sheets(out.appendingPathComponent("report.docx")).count, 0)
 
 // Two pictures: one white pixel is enough for a JPEG that programs open.

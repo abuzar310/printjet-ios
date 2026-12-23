@@ -74,19 +74,37 @@ final class LibraryStore {
     /// The one that the false PIN opens is another.
     static let safe = "safe"
     static let decoy = "safe-2"
+    /// And the one of a false PIN that was made with the false PIN.
+    static let decoyOfDecoy = "safe-3"
 
-    static func isSafe(_ folder: String?) -> Bool { folder == safe || folder == decoy }
+    static func isSafe(_ folder: String?) -> Bool { folder == safe || folder == decoy || folder == decoyOfDecoy }
 
     private struct Index: Codable {
         var docs: [Doc]
         var autos: [String: String]?
     }
 
-    init(dir: URL, pagesIn: @escaping (URL) -> Int = { _ in 0 }) {
+    /// How a document's folder is kept out of the iPhone's backup while it is in the Safe (Files/Library.swift).
+    struct Shelter {
+        var set: (_ folder: URL, _ on: Bool) throws -> Void = { _, _ in }
+        var isSet: (_ folder: URL) -> Bool = { _ in false }
+    }
+
+    private let shelter: Shelter
+
+    /// The list is there but can't be read, as before the iPhone is unlocked for the first time: nothing
+    /// may be changed then, or the list would be lost. See `reopen`.
+    private(set) var isClosed = false
+
+    init(dir: URL, shelter: Shelter = Shelter(), pagesIn: @escaping (URL) -> Int = { _ in 0 }) {
         self.dir = dir
+        self.shelter = shelter
         self.pagesIn = pagesIn
         docs = load()
     }
+
+    /// Tries again to read a list that couldn't be read.
+    func reopen() { if isClosed { docs = load() } }
 
     var tree: DocTree { DocTree(docs) }
 
@@ -190,14 +208,17 @@ final class LibraryStore {
             made.append(doc)
             all.append(doc)
         }
-        if made.count > 1 {
-            // Should iOS end PrintJet now, each file still has its folder and its PIN.
-            let before = docs
-            undo.append { try? self.save(before) }
-            try save(all)
-        }
+        try list(all, &undo)
         for doc in made { try ready(doc) }
         return made
+    }
+
+    /// Before new files are [ready]: should iOS end PrintJet then, each has its folder and its PIN, and `load` does the rest.
+    /// A file that no list knows would turn up in the open.
+    private func list(_ all: [Doc], _ undo: inout Undo) throws {
+        let before = docs
+        undo.insert({ try? self.save(before) }, at: 0)
+        try save(all)
     }
 
     @discardableResult
@@ -289,6 +310,8 @@ final class LibraryStore {
             try? fm.removeItem(at: self.side(of: old))
             try? fm.moveItem(at: part.appendingPathComponent(Self.sideName, isDirectory: true), to: self.side(of: old))
             try? fm.removeItem(at: part)
+            // The new file isn't kept out of the backup by itself.
+            if DocTree(all).isInSafe(old) { try? shelter.set(home(id), true) }
             all[i] = new
             return new
         }
@@ -363,6 +386,7 @@ final class LibraryStore {
                 return new
             }
             let tops = try before.outermost(ids.compactMap { before[$0] }).map { try copy($0, folder) }
+            try list(all, &undo)
             for doc in made where !doc.isFolder { try ready(doc) }
             return tops
         }
@@ -430,7 +454,8 @@ final class LibraryStore {
     }
 
     /// Out of the bin, back to where they were; to the top if that folder is gone or in the bin
-    /// itself, as it is for something out of a binned folder. What was in the Safe stays in it.
+    /// itself, as it is for something out of a binned folder. What was in the Safe stays in it, and
+    /// what was in a locked folder gets the PIN of that folder if it can't go back there.
     func restore(_ ids: [String]) throws {
         try change { all, undo in
             for id in ids {
@@ -441,6 +466,7 @@ final class LibraryStore {
                 let folder = there ? old.folder : tree.root(old)
                 var new = old
                 new.binned = nil
+                if !there, new.lock == nil { new.lock = tree.around(old).last { $0.lock != nil }?.lock }
                 new.folder = folder
                 new.place = Self.nextPlace(folder, all)
                 new.name = Self.free(old.name, old.ext, old.isFolder, folder, all.filter { $0.id != id })
@@ -467,12 +493,26 @@ final class LibraryStore {
     private typealias Undo = [() -> Void]
 
     private func change<T>(_ by: (inout [Doc], inout Undo) throws -> T) throws -> T {
+        reopen()
+        if isClosed { throw LibraryError("My files can't be read just now. Unlock the iPhone, then open PrintJet again.") }
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         var all = docs, undo: Undo = []
         do {
             let result = try by(&all, &undo)
-            if all != docs { try save(all) }
+            let before = Self.inSafe(docs), after = Self.inSafe(all)
+            for id in after.subtracting(before) where fm.fileExists(atPath: home(id).path) {
+                undo.append { try? self.shelter.set(self.home(id), false) }
+                do { try shelter.set(home(id), true) } catch { throw LibraryError("That couldn't be put into the Safe.") }
+            }
+            if all != docs {
+                let old = docs
+                // Once all else is as it was.
+                undo.insert({ try? self.save(old) }, at: 0)
+                try save(all)
+            }
             docs = all
+            // Should PrintJet be closed before this, the next start does it (load).
+            for id in before.subtracting(after) where fm.fileExists(atPath: home(id).path) { try? shelter.set(home(id), false) }
             return result
         } catch {
             for step in undo.reversed() { step() }
@@ -518,20 +558,78 @@ final class LibraryStore {
     // MARK: - The index
 
     private var index: URL { dir.appendingPathComponent("index.json") }
+    /// What is in the Safe has a list of its own: the names there are private too, and the backup gets neither.
+    private var safeIndex: URL { dir.appendingPathComponent("safe.json") }
+    /// What the two lists hold now.
+    private var written: (open: [Doc], safe: [Doc], autos: [String: String])?
 
-    /// The index, without files that are gone, and with files that it doesn't know (it was damaged,
-    /// or never written).
+    /// The documents in one of the Safes, also those in folders there and in its bin.
+    private static func inSafe(_ docs: [Doc]) -> Set<String> {
+        guard docs.contains(where: { isSafe($0.folder) }) else { return [] }
+        let tree = DocTree(docs)
+        return Set(docs.filter { !$0.isFolder && tree.isInSafe($0) }.map(\.id))
+    }
+
+    /// The lists that are as PrintJet wrote them.
+    private var good: Set<URL> = []
+
+    /// A list as it was before the last change: for one that is damaged. PINs and folders are only there.
+    private func previous(_ list: URL) -> URL { list.deletingPathExtension().appendingPathExtension("previous.json") }
+
+    /// Nil if there is none. One that is damaged is kept beside, and the one before it counts. Throws if it can't be read now.
+    private func read(_ list: URL) throws -> Index? {
+        if fm.fileExists(atPath: list.path) {
+            let data = try Data(contentsOf: list)
+            if let known = try? JSONDecoder().decode(Index.self, from: data) {
+                good.insert(list)
+                return known
+            }
+            let aside = list.appendingPathExtension("damaged")
+            try? fm.removeItem(at: aside)
+            try? fm.copyItem(at: list, to: aside)
+            try? shelter.set(aside, true)
+        }
+        return (try? Data(contentsOf: previous(list))).flatMap { try? JSONDecoder().decode(Index.self, from: $0) }
+    }
+
+    /// The one file in a document's folder; nil if there is none, or more.
+    private func only(_ folder: URL) -> URL? {
+        let files = ((try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []).filter { $0.lastPathComponent != Self.sideName }
+        return files.count == 1 ? files[0] : nil
+    }
+
+    /// The lists, without files that are gone, and with files that they don't know (a list was damaged,
+    /// or never written). After a restore from a backup, the files of the Safe and its list are missing.
     private func load() -> [Doc] {
+        let saved: Index?, inside: Index?
+        do { (saved, inside) = (try read(index), try read(safeIndex)) } catch {
+            isClosed = true
+            return []
+        }
+        isClosed = false
+        // PrintJet was closed while these were written; one that is in a list was complete.
+        let listed = Set(((saved?.docs ?? []) + (inside?.docs ?? [])).map(\.id))
+        for f in (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [] where f.pathExtension == "part" {
+            let id = f.deletingPathExtension().lastPathComponent
+            if listed.contains(id), !fm.fileExists(atPath: home(id).path), (try? fm.moveItem(at: f, to: home(id))) != nil { continue }
+            try? fm.removeItem(at: f)
+        }
         let folders = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
-        // PrintJet was closed while these were written.
-        for f in folders where f.pathExtension == "part" { try? fm.removeItem(at: f) }
-        let saved = (try? Data(contentsOf: index)).flatMap { try? JSONDecoder().decode(Index.self, from: $0) }
         autos = saved?.autos ?? [:]
-        let known = (saved?.docs ?? []).filter { $0.isFolder || fm.fileExists(atPath: file(of: $0).path) }
+        // In both lists, if PrintJet was closed between writing the two: then it is in the Safe.
+        let hidden = inside?.docs ?? [], twice = Set(hidden.map(\.id))
+        let all = (saved?.docs ?? []).filter { !twice.contains($0.id) } + hidden
+        let known: [Doc] = all.compactMap { doc in
+            if doc.isFolder || fm.fileExists(atPath: file(of: doc).path) { return doc }
+            // Closed after the file got another name, but before the list did: it keeps its PIN and its folder.
+            guard let f = only(home(doc.id)) else { return nil }
+            var new = doc
+            (new.name, new.ext) = (f.deletingPathExtension().lastPathComponent, f.pathExtension)
+            return new
+        }
         let ids = Set(known.map(\.id))
         let found: [Doc] = folders.filter { $0.pathExtension.isEmpty && !ids.contains($0.lastPathComponent) }.compactMap { folder in
-            let files = ((try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []).filter { $0.lastPathComponent != Self.sideName }
-            guard files.count == 1, let f = files.first else { return nil }
+            guard let f = only(folder) else { return nil }
             var doc = Doc(name: f.deletingPathExtension().lastPathComponent, ext: f.pathExtension)
             doc.id = folder.lastPathComponent
             doc.size = Self.size(f)
@@ -539,19 +637,102 @@ final class LibraryStore {
             doc.created = (try? fm.attributesOfItem(atPath: f.path)[.modificationDate] as? Date) ?? Date()
             doc.changed = doc.created
             doc.scanned = Self.hasScan(folder.appendingPathComponent(Self.sideName))
+            // It was in the Safe: it doesn't turn up in the open.
+            if shelter.isSet(folder) { doc.folder = Self.safe }
             return doc
         }.sorted { $0.created < $1.created }
-        return (known + found).map { d in
+        let docs = (known + found).map { d in
             guard let f = d.folder, !Self.isSafe(f), !ids.contains(f) else { return d }
             var top = d
-            top.folder = nil
+            // Its folder is gone. What was in the Safe stays there.
+            top.folder = twice.contains(d.id) ? Self.safe : nil
             return top
+        }
+        // What the backup may have, as PrintJet may have been closed before it was said.
+        let safe = Self.inSafe(docs)
+        for d in docs where !d.isFolder && shelter.isSet(home(d.id)) != safe.contains(d.id) { try? shelter.set(home(d.id), safe.contains(d.id)) }
+        return docs
+    }
+
+    /**
+     Two lists can't be written at the same moment. What moves from one to the other is written where it
+     goes first: closed in between, PrintJet finds it in both, never in none.
+     */
+    private func save(_ docs: [Doc]) throws {
+        let hasSafe = docs.contains { Self.isSafe($0.folder) }, tree = DocTree(docs)
+        let safe = hasSafe ? docs.filter(tree.isInSafe) : [], open = hasSafe ? docs.filter { !tree.isInSafe($0) } : docs
+        func writeOpen() throws {
+            if let written, written.open == open, written.autos == autos { return }
+            try write(Index(docs: open, autos: autos), to: index)
+        }
+        func writeSafe() throws {
+            // An older PrintJet had them in the one list: then there is no other yet.
+            if let written { if written.safe == safe { return } } else if safe.isEmpty, !fm.fileExists(atPath: safeIndex.path) { return }
+            if safe.isEmpty { for list in [previous(safeIndex), safeIndex] { try? fm.removeItem(at: list) } }
+            if safe.isEmpty, !fm.fileExists(atPath: safeIndex.path) { return }
+            try write(Index(docs: safe), to: safeIndex)
+            // It is another file each time it is written.
+            try? shelter.set(safeIndex, true)
+        }
+        let leaves = (written?.safe ?? self.docs.filter(self.tree.isInSafe)).contains { old in open.contains { $0.id == old.id } }
+        // Written in part, neither is known.
+        defer { if written?.open != open || written?.safe != safe { written = nil } }
+        if leaves { try writeOpen(); try writeSafe() } else { try writeSafe(); try writeOpen() }
+        written = (open, safe, autos)
+    }
+
+    private func write(_ list: Index, to file: URL) throws {
+        if good.contains(file), let now = try? Data(contentsOf: file), (try? now.write(to: previous(file), options: .atomic)) != nil {
+            // Neither goes into the backup: what is in the Safe now may still be in the other.
+            try? shelter.set(previous(file), true)
+        }
+        do { try JSONEncoder().encode(list).write(to: file, options: .atomic); good.insert(file) } catch {
+            throw LibraryError("The list of files couldn't be saved. The iPhone may be full.")
         }
     }
 
-    private func save(_ docs: [Doc]) throws {
-        do { try JSONEncoder().encode(Index(docs: docs, autos: autos)).write(to: index, options: .atomic) } catch {
-            throw LibraryError("The list of files couldn't be saved. The iPhone may be full.")
+    // MARK: - PINs
+
+    /**
+     Takes PINs away without taking a document along: what is in the Safes [roots] moves to an ordinary
+     folder each, in the bin what was in the bin there; with [locks], every document and folder loses its own.
+     All of it, or nothing. Called before the PINs themselves go, so that nothing is ever behind a PIN that is gone.
+     */
+    func openUp(_ roots: [String], locks: Bool) throws {
+        try change { all, undo in
+            for root in roots {
+                let inside = DocTree(all).all(in: root).sorted { $0.place < $1.place }
+                guard !inside.isEmpty else { continue }
+                var to: String?
+                if inside.contains(where: { $0.binned == nil }) {
+                    let folder = Self.newFolder("Safe", nil, all)
+                    all.append(folder)
+                    to = folder.id
+                }
+                try Self.take(inside, to, &all) { try self.rename($0, $1, "The Safe couldn't be opened.", &undo) }
+            }
+            if locks { for i in all.indices { all[i].lock = nil } }
+        }
+    }
+
+    /// The Safe has no PIN any more, as after PrintJet was signed by somebody else, and nor has any
+    /// other: what only a false PIN could open is in the one Safe then.
+    func joinSafes() throws {
+        try change { all, undo in
+            let inside = DocTree(all).docs.filter { Self.isSafe($0.folder) && $0.folder != Self.safe }
+            try Self.take(inside, Self.safe, &all) { try self.rename($0, $1, "The Safe couldn't be opened.", &undo) }
+        }
+    }
+
+    private static func take(_ docs: [Doc], _ folder: String?, _ all: inout [Doc], _ rename: (Doc, Doc) throws -> Void) throws {
+        for old in docs {
+            guard let i = all.firstIndex(where: { $0.id == old.id }) else { continue }
+            var new = old
+            new.folder = folder
+            new.place = nextPlace(folder, all)
+            new.name = free(old.name, old.ext, old.isFolder, folder, all.filter { $0.id != old.id })
+            try rename(old, new)
+            all[i] = new
         }
     }
 

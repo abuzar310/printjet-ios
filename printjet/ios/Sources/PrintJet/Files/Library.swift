@@ -18,8 +18,32 @@ final class Library: ObservableObject {
     let store: LibraryStore
 
     init(dir: URL) {
-        store = LibraryStore(dir: dir, pagesIn: Self.pages)
+        store = LibraryStore(dir: dir, shelter: Self.shelter, pagesIn: Self.pages)
         tree = store.tree
+    }
+
+    /// Before the iPhone was unlocked for the first time, the list couldn't be read.
+    func reopen() {
+        guard store.isClosed else { return }
+        store.reopen()
+        tree = store.tree
+    }
+
+    /// The Safe isn't in the iPhone's backup, and its files can't be opened while the iPhone is locked.
+    /// (One that is open already can still be read then, as for a print job.)
+    nonisolated static var shelter: LibraryStore.Shelter {
+        LibraryStore.Shelter(set: { url, on in
+            var values = URLResourceValues(), at = URL(fileURLWithPath: url.path)
+            values.isExcludedFromBackup = on
+            try at.setResourceValues(values)
+            // The two lists are read when PrintJet starts, which can be with the iPhone locked.
+            guard url.pathExtension.isEmpty else { return }
+            let files = FileManager.default, kind = on ? FileProtectionType.completeUnlessOpen : .completeUntilFirstUserAuthentication
+            // Not worth failing for: PrintJet's own PIN is before them in any case.
+            for path in [url.path] + ((try? files.subpathsOfDirectory(atPath: url.path)) ?? []).map({ url.path + "/" + $0 }) { try? files.setAttributes([.protectionKey: kind], ofItemAtPath: path) }
+        }, isSet: { url in
+            (try? URL(fileURLWithPath: url.path).resourceValues(forKeys: [.isExcludedFromBackupKey]))?.isExcludedFromBackup == true
+        })
     }
 
     /// 0 for a file without pages, or locked with a password.
@@ -32,13 +56,54 @@ final class Library: ObservableObject {
 
     func file(of doc: Doc) -> URL { store.file(of: doc) }
 
+    /// Whether the pages of a scan lie beside it, to be changed again. An ID card counts as scanned too, but has none.
+    func hasScan(_ doc: Doc?) -> Bool { doc.map { $0.scanned && LibraryStore.hasScan(store.side(of: $0)) } ?? false }
+
+    /// Whether Edit PDF put things on it that can still be changed there.
+    func isEdited(_ doc: Doc?) -> Bool { doc.map { FileManager.default.fileExists(atPath: store.side(of: $0).appendingPathComponent(EditKept.folder).path) } ?? false }
+
     /// Changes My files; a problem is thrown on, as a sentence for the user.
     @discardableResult
     func change<T>(_ by: (LibraryStore) throws -> T) throws -> T {
-        defer { tree = store.tree }
+        let before = tree
+        defer {
+            tree = store.tree
+            noteNames(before)
+            hideNew(before)
+        }
         do { return try by(store) } catch let error as LibraryError { throw error } catch {
             throw LibraryError(Self.isFull(error) ? "The iPhone is full. Make some room, then try again." : "That didn't work. Try again.")
         }
+    }
+
+    /// What became private with a change no longer shows where it was seen before: small pictures, Activity, the Lock Screen.
+    private func hideNew(_ before: DocTree) {
+        func secrets(_ tree: DocTree) -> Set<String> {
+            guard tree.docs.contains(where: { $0.lock != nil || LibraryStore.isSafe($0.folder) }) else { return [] }
+            return Set(tree.docs.filter { !$0.isFolder && tree.isPrivate($0) }.map(\.id))
+        }
+        let old = secrets(before), now = secrets(tree)
+        guard old != now else { return }
+        AskModel.shared.changed(gone: old.filter { tree[$0] == nil })
+        let new = now.subtracting(old).compactMap { id in before[id] == nil ? nil : tree[id] }
+        guard !new.isEmpty else { return }
+        Thumbnails.forget()
+        AppState.shared.hide(new)
+        let ids = Set(new.map(\.id))
+        TranslateModel.shared.hide(ids)
+        GetTextModel.hide(ids)
+        ScanInsights.shared.hide(ids)
+    }
+
+    /// Activity knows a print by the name that the document had then.
+    private func noteNames(_ before: DocTree) {
+        guard !AppState.shared.history.isEmpty else { return }
+        for doc in tree.docs where !doc.isFolder { if let old = before[doc.id], old.name != doc.name { AppState.shared.renamed(old) } }
+    }
+
+    /// Whether [file] is that of a private document; nil if it isn't one of My files.
+    func secrecy(of file: URL) -> Bool? {
+        tree[file.deletingLastPathComponent().lastPathComponent].flatMap { doc in self.file(of: doc).standardizedFileURL == file.standardizedFileURL ? tree.isPrivate(doc) : nil }
     }
 
     /// The same for a change nothing waits for: a problem shows as an alert.

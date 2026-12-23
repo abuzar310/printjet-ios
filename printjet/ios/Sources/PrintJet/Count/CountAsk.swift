@@ -212,7 +212,7 @@ struct CountSearch: Sendable {
     var example: CGSize?
     /// Asks about what is [seen]; at the [last] depth it can't be divided any more.
     var ask: @Sendable (_ seen: CGRect, _ last: Bool) async throws -> Reply
-    var onPart: @Sendable (_ done: Int, _ of: Int) async -> Void = { _, _ in }
+    var onPart: @Sendable (_ done: Int, _ of: Int) -> Void = { _, _ in }
 
     /// The photo can be divided twice, into up to 16 pieces; so many questions are asked at the same time.
     private static let depth = 2, together = 4
@@ -222,7 +222,7 @@ struct CountSearch: Sendable {
     func all() async throws -> [CGRect] {
         let photo = CGRect(origin: .zero, size: size), state = CountProgress(least: example.map { CGSize(width: $0.width * 0.6, height: $0.height * 0.6) } ?? .zero, together: Self.together, tell: onPart)
         let found = try await pieces(of: CountPiece(own: photo, seen: photo, margin: .zero), photo, 0, state) ?? []
-        return CountAsk.join(found).sorted { ($0.minY, $0.minX) < ($1.minY, $1.minX) }
+        return CountOrder.inOrder(CountAsk.join(found)) { $0 }
     }
 
     /// What is in [piece], or nil if something in it is so long that it has to be seen with more around it.
@@ -232,9 +232,11 @@ struct CountSearch: Sendable {
         let reply: Reply
         do {
             try Task.checkCancellation()
+            // One that waited for its turn doesn't ask any more once another has failed.
+            if let problem = await state.problem { throw problem }
             reply = try await ask(piece.seen, last)
         } catch {
-            await state.leave()
+            await state.leave(error)
             throw error
         }
         await state.leave()
@@ -278,28 +280,43 @@ private actor CountProgress {
     private(set) var least: CGSize
     private var free: Int
     private var waiting: [CheckedContinuation<Void, Never>] = []
+    /// Why the first piece that failed did. The others are of no use any more.
+    private(set) var problem: Error?
     private var finished = 0, all = 1
-    private let tell: @Sendable (Int, Int) async -> Void
+    /// How far it was when that was last told: more pieces don't put it back.
+    private var told = -1.0
+    private let tell: @Sendable (Int, Int) -> Void
 
-    init(least: CGSize, together: Int, tell: @escaping @Sendable (Int, Int) async -> Void) { (self.least, free, self.tell) = (least, together, tell) }
+    init(least: CGSize, together: Int, tell: @escaping @Sendable (Int, Int) -> Void) { (self.least, free, self.tell) = (least, together, tell) }
 
     func enter() async {
         if free > 0 { free -= 1 } else { await withCheckedContinuation { waiting.append($0) } }
     }
 
-    func leave() { if waiting.isEmpty { free += 1 } else { waiting.removeFirst().resume() } }
+    func leave(_ problem: Error? = nil) {
+        self.problem = self.problem ?? problem
+        if waiting.isEmpty { free += 1 } else { waiting.removeFirst().resume() }
+    }
 
     func atLeast(_ sizes: [CGSize]) {
         for s in sizes { least = CGSize(width: max(least.width, s.width), height: max(least.height, s.height)) }
     }
 
-    func split(_ more: Int) async {
+    func split(_ more: Int) {
         all += more
-        await tell(finished, all)
+        say()
     }
 
-    func done() async {
+    func done() {
         finished += 1
-        if all > 1 { await tell(finished, all) }
+        if all > 1 { say() }
+    }
+
+    /// Told from in here, without waiting: two pieces that end at the same moment stay in order.
+    private func say() {
+        let part = Double(finished) / Double(all)
+        guard part > told else { return }
+        told = part
+        tell(finished, all)
     }
 }

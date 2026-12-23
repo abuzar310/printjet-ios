@@ -97,7 +97,7 @@ struct TranslateView: View {
     /// The saved translation takes the place of the tool.
     private func show(_ doc: Doc) {
         model.forget()
-        if !nav.back(to: .doc(doc.id)) { nav.replace(with: .doc(doc.id)) }
+        if !nav.back(to: .doc(doc.id), depth: path.count) { nav.replace(with: .doc(doc.id), depth: path.count) }
     }
 }
 
@@ -162,7 +162,7 @@ private struct TranslateSaved: View {
                         DocThumbnail(doc: doc, width: 36)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(doc.name).foregroundStyle(Color.primary)
-                            Text(doc.changed.formatted(date: .abbreviated, time: .omitted)).font(.footnote).foregroundStyle(.secondary)
+                            Text(doc.changed.formatted(date: .abbreviated, time: .omitted)).font(.footnote).foregroundStyle(Color.secondary)
                         }
                     }
                 }
@@ -243,7 +243,7 @@ private struct TranslateLanguageList: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(language.own).foregroundStyle(Color.primary)
-                        if language.own != language.name { Text(language.name).font(.footnote).foregroundStyle(.secondary) }
+                        if language.own != language.name { Text(language.name).font(.footnote).foregroundStyle(Color.secondary) }
                     }
                     Spacer(minLength: 0)
                     if language == desk.chosen { Image(systemName: "checkmark").foregroundStyle(Color.brand) }
@@ -309,7 +309,7 @@ private struct TranslateParts: View {
                     Button { model.desk?.choosePart(i) } label: {
                         HStack(spacing: 12) {
                             VStack(alignment: .leading, spacing: 2) {
-                                if paged { Text("Page \(parts[i].page + 1)").font(.footnote).foregroundStyle(.secondary) }
+                                if paged { Text("Page \(parts[i].page + 1)").font(.footnote).foregroundStyle(Color.secondary) }
                                 if !parts[i].picture { Text(words(parts[i])).foregroundStyle(Color.primary).lineLimit(2) }
                             }
                             Spacer(minLength: 0)
@@ -412,6 +412,10 @@ private struct TranslateResult: View {
             try? await Task.sleep(for: .seconds(2))
             copied = false
         }
+        .task {
+            guard DemoMode.screen == "tool-translate-edit", (try? await Task.sleep(for: .seconds(1))) != nil else { return }
+            editing = 0
+        }
         .replacesEdits($sure) { again() }
         .sheet(item: Binding(get: { editing.map(TranslateEditing.init) }, set: { editing = $0?.id })) { TranslateEditor(model: model, i: $0.id, original: original).themedPresentation() }
         .sheet(item: $sharing) { ScanShareSheet(items: $0.urls).ignoresSafeArea().presentationDetents([.medium, .large]) }
@@ -480,7 +484,7 @@ private struct TranslateResult: View {
                 Button { model.make { file, _ in sharing = MadeFiles(urls: [file]) } } label: { Image(systemName: "square.and.arrow.up").frame(minHeight: 24) }
                     .secondaryActionStyle()
                     .accessibilityLabel("Share")
-                Button { model.make { file, _ in WebText.shared.handle(file, state: state) } } label: { Image(systemName: "printer").frame(minHeight: 24) }
+                Button { model.make { file, _ in WebText.shared.handle(file, state: state, secret: model.isSecret || Locks.shared.showsPrivate ? true : nil, made: true) } } label: { Image(systemName: "printer").frame(minHeight: 24) }
                     .secondaryActionStyle()
                     .accessibilityLabel("Print")
                 Menu {

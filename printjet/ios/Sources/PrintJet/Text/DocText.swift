@@ -5,8 +5,6 @@ import WebKit
 
 /// The text of a document, read on this iPhone: page by page where it has pages.
 enum DocText {
-    /// With fewer letters than this a PDF's page counts as a picture, such as a scan with a stamp.
-    private static let fewLetters = 12
     /// The long side of a page as text is looked for in it.
     static let edge: CGFloat = 2400
 
@@ -35,18 +33,38 @@ enum DocText {
             try Task.checkCancellation()
             await progress(i, doc.pageCount)
             guard let page = doc.page(at: i) else { pages.append(""); continue }
-            let written = (page.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            if written.filter(\.isLetter).count >= fewLetters {
-                pages.append(written)
-            } else {
-                let seen = image(of: page)
-                let read = try await inPicture(seen)
-                pages.append(read.count > written.count ? read : written)
-            }
+            let own = own(page)
+            pages.append(own.isPart ? try await seen(page, own.text) : own.text)
         }
         await progress(doc.pageCount, doc.pageCount)
         return pages
     }
+
+    /// What a page says itself, and whether more may be seen on it (TextOwn).
+    static func own(_ page: PDFPage) -> (text: String, isPart: Bool) {
+        let text = autoreleasepool { (page.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+        return (text, isPart(text, page))
+    }
+
+    static func isPart(_ text: String, _ page: PDFPage) -> Bool { TextOwn.isPart(TextOwn.count(text), picture: hasPicture(page)) }
+
+    /// What is seen on a page, if that is clearly more than its [own] text.
+    static func seen(_ page: PDFPage, _ own: String) async throws -> String {
+        do { return TextOwn.better(own, try await inPicture(autoreleasepool { image(of: page) })) } catch {
+            guard TextOwn.count(own) >= TextOwn.few, !(error is CancellationError) else { throw error }
+            return own
+        }
+    }
+
+    /// Whether a page draws pictures with enough dots to hold text to read.
+    private static func hasPicture(_ page: PDFPage) -> Bool { TextDrawn(page).map { TextOwn.mayHoldText(dots: $0.dots, on: page.bounds(for: .cropBox).size) } ?? false }
+
+    /// How many pixels PDFKit draws for each point of a small picture: Apple doesn't say it.
+    private static let dots: CGFloat = {
+        let small = PDFPage().thumbnail(of: CGSize(width: 60, height: 60), for: .mediaBox)
+        guard let image = small.cgImage, small.size.width > 0 else { return 1 }
+        return CGFloat(image.width) / small.size.width
+    }()
 
     /// A page as it is shown, turned and cropped, on white.
     static func image(of page: PDFPage, edge: CGFloat = edge) -> CGImage? {
@@ -54,8 +72,13 @@ enum DocText {
         let turned = page.rotation % 180 != 0
         let shown = turned ? CGSize(width: box.height, height: box.width) : box.size
         guard shown.width > 0, shown.height > 0 else { return nil }
-        let k = edge / max(shown.width, shown.height)
-        return page.thumbnail(of: CGSize(width: (shown.width * k).rounded(), height: (shown.height * k).rounded()), for: .cropBox).cgImage
+        func drawn(_ edge: CGFloat) -> CGImage? {
+            let k = edge / max(shown.width, shown.height)
+            return page.thumbnail(of: CGSize(width: (shown.width * k).rounded(), height: (shown.height * k).rounded()), for: .cropBox).cgImage
+        }
+        // [edge] is meant in pixels. Should PDFKit draw several for each point, a large page would take many times the memory.
+        if dots > 1, let image = drawn(edge / dots), CGFloat(max(image.width, image.height)) >= edge * 0.9 { return image }
+        return drawn(edge)
     }
 
     static func picture(_ file: URL, edge: CGFloat = edge) -> CGImage? { ScanImaging.load(file, maxPixels: Int(edge)) }
@@ -76,6 +99,49 @@ enum DocText {
         var known: NSString?
         let guess = NSString.stringEncoding(for: data, encodingOptions: [.suggestedEncodingsKey: [String.Encoding.utf8, .utf16, .windowsCP1252].map(\.rawValue)], convertedString: &known, usedLossyConversion: nil)
         return String(data: data, encoding: .utf8) ?? (guess != 0 ? known as String? : nil) ?? String(data: data, encoding: .windowsCP1252)
+    }
+}
+
+extension TextDrawn {
+    /// Nil if the page draws nothing.
+    init?(_ page: PDFPage) {
+        func dict(_ from: CGPDFDictionaryRef, _ key: String) -> CGPDFDictionaryRef? {
+            var there: CGPDFDictionaryRef?
+            return CGPDFDictionaryGetDictionary(from, key, &there) ? there : nil
+        }
+        func content(_ stream: CGPDFStreamRef) -> Data {
+            var format = CGPDFDataFormat.raw
+            return CGPDFStreamCopyData(stream, &format).map { $0 as Data } ?? Data()
+        }
+        func list(_ all: CGPDFDictionaryRef?) -> List {
+            { kind, name in
+                // A name is bytes to a PDF, and PdfReader makes a letter of each.
+                let key = name.unicodeScalars.map { CChar(truncatingIfNeeded: $0.value) } + [0]
+                guard let some = all.flatMap({ dict($0, kind) }) else { return nil }
+                var stream: CGPDFStreamRef?, font: CGPDFDictionaryRef?, said: UnsafePointer<CChar>?, width: CGPDFInteger = 0, height: CGPDFInteger = 0
+                if kind == "Font" { return CGPDFDictionaryGetDictionary(some, key, &font) && CGPDFDictionaryGetName(font!, "BaseFont", &said) ? said.map { .font(String(cString: $0)) } : nil }
+                guard CGPDFDictionaryGetStream(some, key, &stream), let stream, let about = CGPDFStreamGetDictionary(stream), CGPDFDictionaryGetName(about, "Subtype", &said), let said else { return nil }
+                switch String(cString: said) {
+                case "Image": return CGPDFDictionaryGetInteger(about, "Width", &width) && CGPDFDictionaryGetInteger(about, "Height", &height) ? .picture(dots: Double(width) * Double(height)) : nil
+                // One without a list of its own uses that of what draws it.
+                case "Form": return .drawing(content(stream), list(dict(about, "Resources") ?? all))
+                default: return nil
+                }
+            }
+        }
+        guard let own = page.pageRef?.dictionary else { return nil }
+        var one: CGPDFStreamRef?, several: CGPDFArrayRef?, all = Data()
+        if CGPDFDictionaryGetStream(own, "Contents", &one), let one { all = content(one) } else if CGPDFDictionaryGetArray(own, "Contents", &several), let several {
+            for i in 0..<CGPDFArrayGetCount(several) where CGPDFArrayGetStream(several, i, &one) { if let one { all += content(one) + [10] } }
+        }
+        guard !all.isEmpty else { return nil }
+        // The list may stand with the pages around it.
+        var at: CGPDFDictionaryRef? = own, resources: CGPDFDictionaryRef?
+        for _ in 0..<32 where resources == nil {
+            resources = at.flatMap { dict($0, "Resources") }
+            at = at.flatMap { dict($0, "Parent") }
+        }
+        self.init(all, list(resources))
     }
 }
 

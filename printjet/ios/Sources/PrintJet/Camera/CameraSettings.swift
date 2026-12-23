@@ -14,6 +14,7 @@ struct CameraSettings: View {
                 .remadeForAccent()
             }
             .onChange(of: choice) { _, new in new.choose() }
+            QualityPicker()
         } header: {
             Text("Documents")
         } footer: {

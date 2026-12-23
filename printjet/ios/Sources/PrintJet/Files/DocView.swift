@@ -10,6 +10,7 @@ struct DocView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var asking: FileQuestion?
     @State private var page = 0
+    @ObservedObject private var insights = ScanInsights.shared
 
     var body: some View {
         Group {
@@ -18,7 +19,7 @@ struct DocView: View {
         .background(Color.page)
         .toolbar(.hidden, for: .tabBar)
         .fileQuestions($asking) { if library[id].map(library.tree.isBinned) != false { dismiss() } }
-        .task { if let doc = library[id] { library.opened(doc) } }
+        .docOpened(id)
     }
 
     private func content(_ doc: Doc) -> some View {
@@ -30,7 +31,7 @@ struct DocView: View {
                 tools(doc)
             }
         }
-        .navigationTitle(doc.name)
+        .navigationTitle(insights.title(doc))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
@@ -41,6 +42,8 @@ struct DocView: View {
                     Button { asking = .rename(doc) } label: { Label("Rename", systemImage: "pencil") }
                     Button { asking = .move([doc], copy: false) } label: { Label("Move", systemImage: "folder") }
                     Button { asking = .move([doc], copy: true) } label: { Label("Copy", systemImage: "doc.on.doc") }
+                    LockButton(doc: doc)
+                    ReminderButton(doc: doc, asking: $asking)
                     if Tool.receipt.isHere, ReceiptPages.has(library.store.side(of: doc)) { Button { nav.open(.receipt, [ToolFile(doc)]) } label: { Label("Receipt data", systemImage: Tool.receipt.symbol) } }
                     DocsToolsMenu(docs: [doc])
                     Divider()
@@ -64,7 +67,8 @@ struct DocView: View {
     private func reader(_ doc: Doc) -> some View {
         let file = library.file(of: doc)
         // A changed file is another one to the reader, although its name stays.
-        let version = "\(doc.fileName) \(doc.changed.timeIntervalSince1970)"
+        // A new name doesn't make it one: an open PDF stays where the reader is.
+        let version = "\(doc.kind == .pdf ? doc.id : doc.fileName) \(doc.changed.timeIntervalSince1970)"
         switch doc.kind {
         case .pdf:
             PDFReader(file: file, page: $page).id(version).ignoresSafeArea(edges: .bottom)
@@ -93,11 +97,11 @@ struct DocView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 4) {
                 // An ID card counts as scanned too, but has no pages beside it.
-                if doc.scanned, doc.kind == .pdf, LibraryStore.hasScan(Library.shared.store.side(of: doc)) {
+                if doc.kind == .pdf, Library.shared.hasScan(doc) {
                     Button { nav.open(.tool(ToolStart(tool: .docScan, files: [ToolFile(doc)], page: page))) } label: { BarLabel(title: "Edit scan", symbol: "doc.viewfinder").frame(width: 76) }
                 }
                 ForEach(Tool.on(doc)) { tool in
-                    Button { nav.open(tool, [ToolFile(doc)]) } label: { BarLabel(title: tool.title, symbol: tool.symbol).frame(width: 76) }
+                    Button { nav.open(.tool(ToolStart(tool: tool, files: [ToolFile(doc)], page: page))) } label: { BarLabel(title: tool.title, symbol: tool.symbol).frame(width: 76) }
                 }
             }
             .padding(.horizontal, 12)

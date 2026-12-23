@@ -6,7 +6,7 @@ import SwiftUI
  */
 @MainActor
 enum DemoTools {
-    nonisolated static func inFiles(_ screen: String) -> Bool { screen.hasPrefix("files") || screen.hasPrefix("doc-") }
+    nonisolated static func inFiles(_ screen: String) -> Bool { screen.hasPrefix("files") || screen.hasPrefix("lock-") || screen.hasPrefix("doc-") }
 
     /// The first screens of an app without documents stay as they are.
     static var withFiles: Bool { DemoMode.screen != "home-new" }
@@ -22,6 +22,8 @@ enum DemoTools {
         case _ where DemoMode.scanMode != nil: return [DemoMode.scanMode == .copy ? .tool(ToolStart(tool: .copy)) : .printerScan]
         case "tools": return [.allTools(.scan)]
         case "tools-ai": return [.allTools(.ai)]
+        case "eco", "eco-share": return [.eco]
+        case "paper-tip", "paper-tip-new": return [.paperTip]
         case "ask", "ask-chat": return [.tool(ToolStart(tool: .ask, files: screen == "ask-chat" ? file("Rental agreement").map { [ToolFile($0)] } ?? [] : []))]
         case "ask-task": return [.tool(ToolStart(tool: .ask, part: .summarise, files: file("Rental agreement").map { [ToolFile($0)] } ?? []))]
         default:
@@ -39,9 +41,10 @@ enum DemoTools {
     /// What is open on the Files tab.
     static var files: [Route] {
         switch DemoMode.screen {
-        case "doc-pdf": file("Rental agreement").map { [.doc($0.id)] } ?? []
+        case "doc-pdf", "doc-reminder", "doc-reminder-refused", "doc-date": file("Rental agreement").map { [.doc($0.id)] } ?? []
         case "doc-word": file("Letter to the school").map { [.doc($0.id)] } ?? []
         case "doc-picture": file("Market").map { [.doc($0.id)] } ?? []
+        case "files-safe": [.folder(LibraryStore.safe)]
         case "files-folder": file("Bills").map { [.folder($0.id)] } ?? []
         default: []
         }

@@ -124,7 +124,7 @@ struct ConvertView: View {
                         Toggle(isOn: $model.ai) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Better layout with AI")
-                                Text("For Word and Excel. The pages are sent to Anthropic, on the internet.").font(.footnote).foregroundStyle(.secondary)
+                                Text("For Word and Excel. The pages are sent to Anthropic, on the internet." + (model.sources.contains { $0.kept != nil } ? " What you corrected in Get text isn't used." : "")).font(.footnote).foregroundStyle(.secondary)
                             }
                         }
                         .padding(16)
@@ -145,7 +145,12 @@ struct ConvertView: View {
     private func hint(_ to: ConvertFormat) -> String {
         switch to {
         case .pdf: model.sources.count > 1 ? "One PDF with all pages" : "Looks the same everywhere"
-        case .jpg: model.sources[0].pages == 1 ? "A picture of the page" : "A picture of each page"
+        case .jpg:
+            switch model.sources[0].pages {
+            case 0: "A picture of each page; several come in a ZIP"
+            case 1: "A picture of the page"
+            default: "A picture of each page, together in a ZIP"
+            }
         case .word: "The text, to edit (DOCX)"
         case .excel: "Tables, a sheet for each page (XLSX)"
         case .text: "Only the words (TXT)"
@@ -187,6 +192,11 @@ private struct ConvertNotice: ViewModifier {
     var onOpen: (Doc) -> Void
 
     private var done: ConvertResult? { isFree && conversions.watchers.isEmpty ? conversions.now?.result : nil }
+    /// The name isn't told over other screens if the document is private, as in the notification.
+    private var isPrivate: Bool {
+        let tree = Library.shared.tree, docs = (conversions.now?.docs ?? []) + [done?.doc].compactMap { $0 }
+        return docs.contains { tree.isPrivate(tree[$0.id] ?? $0) }
+    }
     private var failed: String? { if isFree, case .failed(let why)? = conversions.now?.stage { why } else { nil } }
 
     /// Seen once its alert is closed.
@@ -199,12 +209,12 @@ private struct ConvertNotice: ViewModifier {
                 Button("Open file") { onOpen(made.doc) }
                 Button("Skip", role: .cancel) {}
             } message: { made in
-                Text((["\(now?.change ?? ""). “\(made.doc.fileName)” is in My files" + (made.folder.map { ", in “\($0)”." } ?? ".")] + made.notes).joined(separator: " "))
+                Text((["\(now?.change ?? ""). \(isPrivate ? "The new file" : "“\(made.doc.fileName)”") is in My files" + (isPrivate ? "." : made.folder.map { ", in “\($0)”." } ?? ".")] + made.notes).joined(separator: " "))
             }
             .alert("Not converted", isPresented: shows(failed != nil), presenting: failed) { _ in
                 Button("OK", role: .cancel) {}
             } message: { why in
-                Text("“\(now?.name ?? "")” couldn't become \(now?.to.label ?? ""). \(why)")
+                Text("\(isPrivate ? "The document" : "“\(now?.name ?? "")”") couldn't become \(now?.to.label ?? ""). \(why)")
             }
     }
 }

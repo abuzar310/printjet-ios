@@ -28,13 +28,13 @@ final class AppState: ObservableObject {
     @Published var options = PrintOptions() {
         didSet { if restoreOptions == nil { save(options, "options") } }
     }
-    @Published var document: PrintDocument?
+    @Published var document: PrintDocument? { didSet { if document != nil { StartScreen.isTaken = true } } }
     /// The running job; every change also goes to the Live Activity.
     @Published var job: JobStage? { didSet { syncActivity() } }
     @Published private(set) var history: [HistoryEntry] = []
     @Published var openError: String?
     /// A screen Siri, Shortcuts or the Action button asked for (Intents/IntentRouting.swift).
-    @Published var route: AppRoute?
+    @Published var route: AppRoute? { didSet { if route != nil { StartScreen.isTaken = true } } }
 
     private let defaults = UserDefaults.standard
     private lazy var discovery = PrinterDiscovery(
@@ -210,7 +210,46 @@ final class AppState: ObservableObject {
     func reopen(_ doc: PrintDocument) {
         selectedPages = selectedPages.filter { $0 < doc.pageCount }
         if selectedPages.isEmpty { selectedPages = Set(0..<doc.pageCount) }
+        doc.isPrivate = document?.isPrivate
         document = doc
+    }
+
+    /// What a document is called outside the print screen: at the printer, on the Lock Screen and in Activity.
+    func publicTitle(_ doc: PrintDocument) -> String {
+        switch doc.isPrivate {
+        case true?: PublicName.locked
+        case false?: doc.title
+        case nil: PublicName.of(doc.title, Library.shared.tree)
+        }
+    }
+
+    var printsPrivate: Bool { document.map { publicTitle($0) == PublicName.locked } == true }
+
+    /// Names that became private while a job with one of them was on its way: Activity gets it at the end.
+    private var hiddenNames: [String] = []
+
+    private static func isOne(_ title: String, of names: [String]) -> Bool { names.contains { PublicName.isOf($0, title.replacingOccurrences(of: " + more", with: "")) } }
+
+    /// [old] has got another name.
+    func renamed(_ old: Doc) {
+        guard history.contains(where: { $0.doc == nil && Self.isOne($0.title, of: [old.name]) }) else { return }
+        for i in history.indices where history[i].doc == nil && Self.isOne(history[i].title, of: [old.name]) { history[i].doc = old.id }
+        save(history, "history")
+    }
+
+    /// These documents are private from now on: what was printed of them loses its name.
+    func hide(_ docs: [Doc]) {
+        let names = docs.map(\.name), ids = Set(docs.map(\.id))
+        func isOne(_ title: String) -> Bool { Self.isOne(title, of: names) }
+        func isTold(_ entry: HistoryEntry) -> Bool { entry.title != PublicName.locked && (isOne(entry.title) || entry.doc.map(ids.contains) == true) }
+        hiddenNames += names
+        if let i = document?.title, isOne(i), document?.isPrivate == nil { document?.isPrivate = true }
+        if let title = pendingBacks?.title, isOne(title) { pendingBacks?.title = PublicName.locked }
+        if let title = activityJob?.title, isOne(title) { activityJob?.title = PublicName.locked }
+        PrintActivityController.end(where: isOne)
+        guard history.contains(where: isTold) else { return }
+        for i in history.indices where isTold(history[i]) { history[i].title = PublicName.locked }
+        save(history, "history")
     }
 
     private func show(_ doc: PrintDocument) {
@@ -335,7 +374,8 @@ final class AppState: ObservableObject {
 
     func print() {
         guard let doc = document, let printer = selected else { return }
-        let options = self.options
+        hiddenNames = []
+        let options = self.options, title = publicTitle(doc)
         let plan = doc.plan(options: options, selected: selectedPages, printerDuplex: printer.duplex == true)
         guard plan.sheets > 0 else {
             activityJob = nil
@@ -345,8 +385,8 @@ final class AppState: ObservableObject {
         let pages = plan.faces.reduce(0) { $0 + $1.placements.count }
         let sides = plan.isManual ? 2 : 1, sheets = plan.passes[0].count
         // On the Lock Screen and in the Dynamic Island, and kept running if the user leaves the app.
-        activityJob = ActivityJob(title: doc.title, printer: printer.displayName, sides: sides, sheets: sheets)
-        PrintActivityController.start(title: doc.title, printer: printer.displayName,
+        activityJob = ActivityJob(title: title, printer: printer.displayName, sides: sides, sheets: sheets)
+        PrintActivityController.start(title: title, printer: printer.displayName,
                                       state: .init(stage: .preparing, side: 1, sides: sides, sheets: sheets))
         PrintActivityController.holdBackground()
         IppCenter.shared.beginJob()
@@ -362,22 +402,26 @@ final class AppState: ObservableObject {
             } catch {
                 if cancelling {
                     return finishCancelled(StopReport(kind: .nothingSent), part: part, sheets: sheets, sides: sides,
-                                           title: doc.title, pages: pages, printer: printer)
+                                           title: title, pages: pages, printer: printer)
                 }
                 finish(ok: false, message: "Couldn't prepare the pages: \(error.localizedDescription)",
-                       title: doc.title, pages: pages, printer: printer)
+                       title: title, pages: pages, printer: printer)
                 return
             }
             if plan.isManual && !cancelling {
                 do {
                     try await doc.writePDF(faces: plan.passes[1], options: options, to: Self.backsFile)
+                    // Pages of a document that may be in the Safe have no place in the iPhone's backup.
+                    var backs = Self.backsFile, values = URLResourceValues()
+                    values.isExcludedFromBackup = true
+                    try backs.setResourceValues(values)
                     // The address that answered, for sending side 2 after a relaunch.
-                    pendingBacks = PendingBacks(title: doc.title, photos: doc.isPhotos, printer: target(printer), options: options,
+                    pendingBacks = PendingBacks(title: title, photos: doc.isPhotos, printer: target(printer), options: options,
                                                 pages: pages, sheets: sheets)
                 } catch {
                     if !cancelling {
                         finish(ok: false, message: "Couldn't keep side 2 for later: \(error.localizedDescription)",
-                               title: doc.title, pages: pages, printer: printer)
+                               title: title, pages: pages, printer: printer)
                         return
                     }
                 }
@@ -385,26 +429,26 @@ final class AppState: ObservableObject {
             if cancelling {
                 pendingBacks = nil
                 return finishCancelled(StopReport(kind: .nothingSent), part: part, sheets: sheets, sides: sides,
-                                       title: doc.title, pages: pages, printer: printer)
+                                       title: title, pages: pages, printer: printer)
             }
             job = .sending(side: 1, of: sides)
-            let result = await send(first, title: doc.title, photos: doc.isPhotos, options: options,
+            let result = await send(first, title: title, photos: doc.isPhotos, options: options,
                                     duplex: plan.printerDuplex, printer: printer)
             switch result {
             case .cancelled(let report):
                 pendingBacks = nil
-                finishCancelled(report, part: part, sheets: sheets, sides: sides, title: doc.title, pages: pages, printer: printer)
+                finishCancelled(report, part: part, sheets: sheets, sides: sides, title: title, pages: pages, printer: printer)
             case let .finished(ok, message):
                 if ok && cancelling {
                     // Cancel came just as the last of it went out: the printer is asked to stop it.
                     pendingBacks = nil
                     let report = await stopSent()
-                    finishCancelled(report, part: part, sheets: sheets, sides: sides, title: doc.title, pages: pages, printer: printer)
+                    finishCancelled(report, part: part, sheets: sheets, sides: sides, title: title, pages: pages, printer: printer)
                 } else if ok && plan.isManual {
                     job = .turnOver(sheets: sheets)
                 } else {
                     if plan.isManual { pendingBacks = nil }
-                    finish(ok: ok, message: message, title: doc.title, pages: pages, printer: printer)
+                    finish(ok: ok, message: message, title: title, pages: pages, printer: printer)
                 }
             }
         }
@@ -516,7 +560,7 @@ final class AppState: ObservableObject {
             let pending = pendingBacks
             let report = await IppCenter.shared.cancelAtPrinter()
             pendingBacks = nil
-            let title = pending?.title ?? document?.title ?? "Document"
+            let title = pending?.title ?? document.map(publicTitle) ?? "Document"
             let printer = pending?.printer ?? selected
             if let report {
                 finishCancelled(report, part: .turnOver, sheets: sheets, sides: 2, title: title,
@@ -622,6 +666,8 @@ final class AppState: ObservableObject {
     }
 
     private func record(_ entry: HistoryEntry, printer: Printer) {
+        var entry = entry
+        if Self.isOne(entry.title, of: hiddenNames) { entry.title = PublicName.locked }
         history.insert(entry, at: 0)
         history = Array(history.prefix(30))
         save(history, "history")
