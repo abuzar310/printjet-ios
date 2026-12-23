@@ -36,7 +36,7 @@ struct PrintJetApp: App {
                     .onOpenURL { url in
                         if let destination = WidgetDestination(url: url) {
                             destination.open(state)
-                        } else {
+                        } else if !FileImports.shared.takes(url) {
                             WebText.shared.handle(url, state: state)
                         }
                     }
@@ -85,6 +85,12 @@ struct RootView: View {
             if tab != .home { tab = .files }
             (tab == .home ? home : files).open(.doc(doc.id))
         }
+        .deletedFiles()
+        .filesPrinting()
+        .fileImports(on: state.document == nil || printHidden) { route in
+            if tab != .home { tab = .files }
+            (tab == .home ? home : files).open(route)
+        }
         .tabAccessory(isEnabled: printHidden && state.document != nil) {
             JobAccessory(job: state.job, title: state.document?.title ?? "", printer: state.selected?.displayName,
                          isShowing: printHidden, onOpen: { printHidden = false }, onClose: { state.closeDocument() })
@@ -99,7 +105,10 @@ struct RootView: View {
                 .themedPresentation()
         }
         // A newly opened document (or none) shows again.
-        .onChange(of: state.document.map { ObjectIdentifier($0) }) { _, _ in printHidden = false }
+        .onChange(of: state.document.map { ObjectIdentifier($0) }) { _, _ in
+            printHidden = false
+            FileImports.shared.shown(state.document)
+        }
         // A hidden job that went through: "Sent to printer" stays in the accessory for a moment,
         // then the job closes as Done would. A failed one stays until it is looked at.
         .task(id: printHidden ? state.job : nil) {
@@ -118,7 +127,7 @@ struct RootView: View {
         }
         .onChange(of: phase) { _, now in
             guard !DemoMode.isOn else { return }
-            if now == .active { state.scan(); TextBackground.wake() } else if now == .background { state.stopScan(); TextBackground.pause() }
+            if now == .active { state.scan(); TextBackground.wake(); DeletedFiles.shared.remind() } else if now == .background { state.stopScan(); TextBackground.pause() }
         }
         .onAppear {
             if DemoMode.isOn { DemoMode.apply(to: state) } else { state.scan(); TextBackground.wake() }

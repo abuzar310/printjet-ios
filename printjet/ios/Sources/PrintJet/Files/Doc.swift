@@ -169,6 +169,12 @@ struct DocTree {
         children(folder).flatMap { $0.isFolder ? [$0] + under($0.id) : [$0] }
     }
 
+    /// [docs] without those that lie in another one of them: with its folder, a document is there already.
+    func outermost(_ docs: [Doc]) -> [Doc] {
+        let folders = Set(docs.filter(\.isFolder).map(\.id))
+        return folders.isEmpty ? docs : docs.filter { doc in !around(doc).contains { folders.contains($0.id) } }
+    }
+
     /// What a list of everything from [folder] on shows (filters, search, recent documents): also what
     /// is in the folders within it, but nothing out of a locked one. The locked one itself is there.
     func open(_ folder: String?) -> [Doc] {

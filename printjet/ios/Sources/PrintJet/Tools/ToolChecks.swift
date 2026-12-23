@@ -55,6 +55,7 @@ enum ToolChecks {
     private static let checks: [(String, @MainActor () async throws -> Void)] = [
         ("a password locks, opens and comes off", password),
         ("chapters and links stay without the password", chapters),
+        ("ID cards keep their real size with a password and without", realSize),
         ("pages taken out and joined", pages),
         ("a damaged PDF keeps what it shows", damaged),
         ("what can't be finished leaves no file", unfinished),
@@ -79,6 +80,7 @@ enum ToolChecks {
         ("an ID card is cut out and printed at its real size", idCard),
         ("codes in pictures are read", codes),
         ("a measurement is drawn, and its PDF can be searched", measurement),
+        ("coins are counted, and the page says how many", counting),
         ("the words of a PDF have their places", ConvertTrials.places),
         ("also on turned pages", ConvertTrials.turned),
         ("Hebrew is read from the right", ConvertTrials.hebrew),
@@ -222,6 +224,24 @@ enum ToolChecks {
         try PdfFile.write(PdfBinder.bind([PdfRaw(free)], [PagePlan(page: 3), PagePlan(page: 0), PagePlan(page: 1)], .first), to: less)
         let part = try tell(PdfFile.open(less))
         try need(part.hasPrefix("Third - Fourth 0"), "fewer pages: \(part)")
+    }
+
+    /// Two pages of cards: locked, locked anew, and open again; and one of the pages alone, which the mark isn't for.
+    private static func realSize() throws {
+        let picture = UIGraphicsImageRenderer(size: CGSize(width: 86, height: 54)).jpegData(withCompressionQuality: 0.8) { $0.fill(CGRect(x: 0, y: 0, width: 86, height: 54)) }
+        let made = fresh(), locked = fresh(), anew = fresh(), free = fresh(), one = fresh(), layout = IdLayout(.card, .a4, wide: [true])
+        try PdfFile.write(IdPdf.make([layout, layout]) { _, _ in IdPdf.Placed(jpeg: picture) }, to: made)
+        let doc = try PdfFile.open(made)
+        try PdfFile.write(doc, to: locked, password: "abc")
+        let first = try PdfFile.open(locked, password: "abc")
+        try PdfFile.write(first, to: anew, password: "another")
+        let second = try PdfFile.open(anew, password: "another")
+        try PdfFile.write(PdfFile.unlocked(second), to: free)
+        try PdfFile.write(PdfBinder.take([0], from: PdfFile.raw(second)), to: one)
+        let all = try [doc, first, second, PdfFile.open(free), PdfFile.open(one)].map(PdfFile.isRealSize)
+        try need(all == [true, true, true, true, false], "as made, locked, locked anew, open again, one page: \(all)")
+        let seen = try Look(image(second)).apart(Look(image(doc)))
+        try need(seen < 0.5, "looks different: \(seen)")
     }
 
     private static func pages() throws {
@@ -674,6 +694,21 @@ enum ToolChecks {
     }
 
     /// A closed shape on every sheet, as a PDF and as a picture with 300 dots an inch.
+    private static func counting() async throws {
+        let model = CountModel()
+        await model.demo(.page)
+        try need(model.desk.total == 23, "\(model.desk.total) of 23 coins")
+        try need(model.job.problem == nil, model.job.problem ?? "")
+        for paper in CountPage.Paper.allCases {
+            model.desk.page.paper = paper
+            model.desk.page.lying = paper == .letter
+            guard let file = try await model.make().first, let page = PDFDocument(url: file)?.page(at: 0) else { throw Wrong(what: "\(paper.title) can't be opened") }
+            let text = page.string ?? "", box = page.bounds(for: .mediaBox).size
+            try need(text.contains("Objects:") && text.contains("23"), "\(paper.title): the PDF says “\(text)”")
+            try need((box.width > box.height) == (paper == .letter), "\(paper.title): the page is \(box)")
+        }
+    }
+
     private static func measurement() async throws {
         let shape = Measured(places: [(0, 0), (4, 1), (3.4, 3.4), (1.6, 3.8)].map { MeasurePlace(x: $0.0, y: $0.1) }, closed: true)
         for sheet in MeasureSheet.allCases {

@@ -35,6 +35,8 @@ enum ToolFolder {
 
     static func sweep() { try? FileManager.default.removeItem(at: root) }
 
+    static func holds(_ file: URL) -> Bool { file.standardizedFileURL.path.hasPrefix(root.standardizedFileURL.path + "/") }
+
     static func new() -> URL {
         let dir = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

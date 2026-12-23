@@ -363,11 +363,7 @@ final class PrintDocument {
             guard pages.indices.contains(index), case .pdf(let page, _, _) = pages[index] else { return false }
             PrintDocument.pdfLock.lock()
             defer { PrintDocument.pdfLock.unlock() }
-            guard let document = page.document, let catalog = document.catalog else { return false }
-            var on: CGPDFBoolean = 0, count: CGPDFInteger = 0
-            guard CGPDFDictionaryGetBoolean(catalog, RealSize.mark, &on), on != 0 else { return false }
-            // PrintJet for Android doesn't say how many.
-            return !CGPDFDictionaryGetInteger(catalog, RealSize.pages, &count) || count == document.numberOfPages
+            return page.document.map(PrintDocument.isRealSize) ?? false
         }
 
         /// Draws page [index] filling [rect], turned 90° when [rotate].
@@ -419,6 +415,14 @@ final class PrintDocument {
             }
         }
         cg.strokePath()
+    }
+
+    /// Whether a PDF says that its pages have to be printed at their own size (RealSize.swift).
+    static func isRealSize(_ document: CGPDFDocument) -> Bool {
+        var on: CGPDFBoolean = 0, count: CGPDFInteger = 0
+        guard let catalog = document.catalog, CGPDFDictionaryGetBoolean(catalog, RealSize.mark, &on), on != 0 else { return false }
+        // PrintJet for Android doesn't say how many.
+        return !CGPDFDictionaryGetInteger(catalog, RealSize.pages, &count) || count == document.numberOfPages
     }
 
     /// What a PDF page shows: what was cropped away isn't printed either.

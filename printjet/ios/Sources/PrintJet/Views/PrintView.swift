@@ -43,6 +43,7 @@ struct PrintView: View {
                                 }
                                 Button { importing = true } label: { Label("Add a file", systemImage: "doc") }
                                 Button { scanning = true } label: { Label("Scan document", systemImage: "doc.viewfinder") }
+                                KeepArrivedButton()
                             } label: {
                                 Image(systemName: "plus")
                             }
@@ -51,6 +52,7 @@ struct PrintView: View {
                     }
             }
         }
+        .fileImportsPrinting()
         .onAppear {
             if let s = state.demoSheet { sheet = OptionSheet(rawValue: s) }
             if state.demoSheet == "page-grid" { seeingAllPages = true }

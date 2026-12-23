@@ -45,6 +45,8 @@ part("photos-1") {
     // Red and blue alike, but no square.
     for n in [0, 1, 40] { count(circles, circles.things, like: n) }
     for seed in [10, 103, 104] as [UInt64] { let m = CountPhotos.alone(seed); count(m, m.things, like: 0, " \(seed)") }
+    let sample = CountPhotos.sample()
+    for n in [0, 5] { count(sample, sample.things, like: n) }
     // A frame that isn't quite right.
     count(pipes, pipes.things, like: 20, careless: 0.08, " careless")
     count(circles, circles.things, like: 9, careless: 0.08, " careless")

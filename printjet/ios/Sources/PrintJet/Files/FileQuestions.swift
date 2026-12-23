@@ -5,10 +5,11 @@ enum FileQuestion {
     case newFolder(in: String?)
     case rename(Doc)
     case move([Doc], copy: Bool)
+    case delete([Doc])
 }
 
 extension View {
-    /// Asks [question] in an alert or a sheet, and does it; [onMoved] runs once documents were moved or copied.
+    /// Asks [question] in an alert or a sheet, and does it; [onMoved] runs once documents were moved, copied or deleted.
     func fileQuestions(_ question: Binding<FileQuestion?>, onMoved: @escaping () -> Void = {}) -> some View { modifier(FileQuestions(question: question, onMoved: onMoved)) }
 }
 
@@ -23,14 +24,35 @@ private struct FileQuestions: ViewModifier {
     @State private var last: FileQuestion?
 
     private var naming: Binding<Bool> {
-        Binding(get: { switch question { case .newFolder, .rename: true; default: false } }, set: { if !$0 { question = nil } })
+        Binding(get: { if case .rename = question { true } else { false } }, set: { if !$0 { question = nil } })
     }
 
     private var moving: Binding<Bool> {
         Binding(get: { if case .move = question { true } else { false } }, set: { if !$0 { question = nil } })
     }
 
-    private var title: String { if case .rename = question ?? last { "Rename" } else { "New folder" } }
+    private var adding: Binding<Bool> {
+        Binding(get: { if case .newFolder = question { true } else { false } }, set: { if !$0 { question = nil } })
+    }
+
+    private var isDeleting: Bool { if case .delete = question { true } else { false } }
+
+    /// Only what can't be undone, or has a consequence, is asked about.
+    private var warning: String? { if case .delete(let docs) = question ?? last { DeletedFiles.shared.warning(docs) } else { nil } }
+
+    private var deleting: Binding<Bool> { Binding(get: { isDeleting && warning != nil }, set: { if !$0 { question = nil } }) }
+
+    private var deleteTitle: String {
+        guard case .delete(let docs) = question ?? last else { return "Delete?" }
+        return docs.count == 1 ? "Delete “\(docs[0].name)”?" : "Delete \(docs.count) items?"
+    }
+
+    private func delete() {
+        guard case .delete(let docs) = question ?? last else { return }
+        question = nil
+        DeletedFiles.shared.delete(docs)
+        onMoved()
+    }
 
     func body(content: Content) -> some View {
         content
@@ -38,12 +60,12 @@ private struct FileQuestions: ViewModifier {
                 guard now, let question else { return }
                 last = question
                 wrong = nil
-                if case .rename(let doc) = question { name = doc.name } else { name = "" }
+                if case .rename(let doc) = question { name = doc.name }
             }
-            .alert(title, isPresented: naming) {
+            .alert("Rename", isPresented: naming) {
                 TextField("Name", text: $name)
                 Button("Cancel", role: .cancel) {}
-                Button(title == "Rename" ? "Rename" : "Add", action: use)
+                Button("Rename", action: use)
             } message: {
                 if let wrong { Text(wrong) }
             }
@@ -53,6 +75,19 @@ private struct FileQuestions: ViewModifier {
                 }
             }
             .onChange(of: moving.wrappedValue) { _, now in if now { last = question } }
+            .sheet(isPresented: adding) { if case .newFolder(let folder) = question ?? last { NewFolderSheet(folder: folder) { question = nil }.themedPresentation() } }
+            .onChange(of: adding.wrappedValue) { _, now in if now { last = question } }
+            .onChange(of: isDeleting) { _, now in
+                guard now else { return }
+                last = question
+                if warning == nil { delete() }
+            }
+            .background {
+                Color.clear.alert(deleteTitle, isPresented: deleting) {
+                    Button("Delete", role: .destructive, action: delete)
+                    Button("Cancel", role: .cancel) {}
+                } message: { Text(warning ?? "") }
+            }
     }
 
     private func use() {
@@ -61,7 +96,6 @@ private struct FileQuestions: ViewModifier {
         let text = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let problem: String? = switch asked {
         case .rename(let doc): LibraryStore.problem(text, ext: doc.ext, isFolder: doc.isFolder, folder: doc.folder, tree: tree, except: doc.id)
-        case .newFolder(let folder): LibraryStore.problem(text, ext: "", isFolder: true, folder: folder, tree: tree)
         default: nil
         }
         if let problem {
@@ -75,11 +109,59 @@ private struct FileQuestions: ViewModifier {
             }
             return
         }
-        switch asked {
-        case .rename(let doc): library.attempt { try $0.update(doc.id) { $0.name = text; $0.used = Date() } }
-        case .newFolder(let folder): library.attempt { try $0.addFolder(text, to: folder) }
-        default: break
+        if case .rename(let doc) = asked { library.attempt { try $0.update(doc.id) { $0.name = text; $0.used = Date() } } }
+    }
+}
+
+/// A name for a new folder: the day's, one of those offered, or one's own.
+struct NewFolderSheet: View {
+    var folder: String?
+    var onDone: () -> Void
+    @ObservedObject private var library = Library.shared
+    @State private var name = ""
+    @FocusState private var typing: Bool
+
+    private var text: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var problem: String? { LibraryStore.problem(text, ext: "", isFolder: true, folder: folder, tree: library.tree) }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    TextField("Name", text: $name).focused($typing).submitLabel(.done).onSubmit { if problem == nil { add() } }
+                } footer: { if !text.isEmpty, let problem { Text(problem) } }
+                ForEach(FolderName.offered(library.tree, folder), id: \.group) { offer in
+                    Section(offer.group) {
+                        ForEach(offer.names) { one in
+                            Button { name = one.title } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: one.symbol).foregroundStyle(Color.brand).frame(width: 26)
+                                    Text(one.title)
+                                    Spacer(minLength: 0)
+                                    if text == one.title { Image(systemName: "checkmark").foregroundStyle(Color.brand) }
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("New folder")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: onDone) }
+                ToolbarItem(placement: .confirmationAction) { Button("Add", action: add).disabled(problem != nil) }
+            }
         }
+        .presentationDetents([.medium, .large])
+        .libraryProblems()
+        .onAppear { if name.isEmpty { name = DocNames.numbered("Folder") { library.tree.isTaken($0, ext: "", isFolder: true, folder: folder) } } }
+    }
+
+    private func add() {
+        library.attempt { try $0.addFolder(text, to: folder, icon: FolderName.symbol(for: text)) }
+        if library.problem == nil { onDone() }
     }
 }
 
@@ -156,32 +238,6 @@ struct MoveSheet: View {
         }
         .buttonStyle(.plain)
         .disabled(here)
-    }
-}
-
-/// Print, for the kinds PrintJet can put on paper.
-struct DocPrintButton: View {
-    @EnvironmentObject private var state: AppState
-    var doc: Doc
-
-    /// By the same rules as WebText.handle, which opens it: a web page or an RTF is a text too, but can't be printed yet.
-    private var canPrint: Bool {
-        let file = Library.shared.file(of: doc)
-        return switch doc.kind {
-        case .pdf, .picture: true
-        case .word: doc.ext.lowercased() != "doc" && WordImport.isWord(file)
-        case .text: WebText.isPlainText(file)
-        default: false
-        }
-    }
-
-    var body: some View {
-        if canPrint {
-            Button {
-                Library.shared.opened(doc)
-                WebText.shared.handle(Library.shared.file(of: doc), state: state)
-            } label: { Label("Print", systemImage: "printer") }
-        }
     }
 }
 

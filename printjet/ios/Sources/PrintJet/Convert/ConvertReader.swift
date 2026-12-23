@@ -121,7 +121,7 @@ enum ConvertReader {
                 do {
                     let (own, image) = try await aside { () -> (ConvertWords?, CGImage?) in
                         try Task.checkCancellation()
-                        let page = try doc.map { try page($0, i) } ?? picture(file), own = doc?.page(at: i).flatMap(ConvertPdfWords.of)
+                        let page = try doc.map { try Self.page($0, i) } ?? Self.picture(file), own = doc?.page(at: i).flatMap(ConvertPdfWords.of)
                         if let known, own?.exact != true { return (ConvertWords(known, on: page), nil) }
                         if let own { return (own, nil) }
                         return (nil, try page.draw(DocText.edge / max(page.width, page.height, 1)))

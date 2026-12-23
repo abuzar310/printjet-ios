@@ -88,6 +88,7 @@ struct SettingsView: View {
                         Label("Local network access", systemImage: "wifi")
                     }
                 }
+                FileSettings()
                 SignatureSettings()
                 TextBackgroundSection()
                 Section {

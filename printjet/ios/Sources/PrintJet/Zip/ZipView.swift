@@ -6,7 +6,6 @@ struct ZipView: View {
     @State private var start: ToolStart
     @State private var source: PickSource?
     @State private var wanted = ZipModel.Work.pack
-    @State private var typed = ""
     @EnvironmentObject private var nav: Navigator
 
     init(start: ToolStart) { _start = State(initialValue: start) }
@@ -20,20 +19,7 @@ struct ZipView: View {
             }
         }
         .navigationBarTitleDisplayMode(.inline)
-        .alert(model.locked?.isPdf == true ? "This PDF has a password" : "This archive has a password", isPresented: Binding(get: { model.locked != nil }, set: { _ in }), presenting: model.locked) { what in
-            SecureField("Password", text: $typed)
-            Button("Open") {
-                let password = typed
-                typed = ""
-                model.reply(password)
-            }
-            Button(what.isPdf ? "Keep locked" : "Cancel", role: .cancel) {
-                typed = ""
-                model.reply(nil)
-            }
-        } message: { what in
-            Text(what.wrong ? "That password doesn't open “\(what.name)”. Try again." : "Enter the password of “\(what.name)”.")
-        }
+        .asks(model.questions)
         .task {
             model.add(ZipDemo.files ?? start.files)
             start.files = []
@@ -95,13 +81,6 @@ struct ZipView: View {
             .scrollDismissesKeyboard(.interactively)
         }
         .unsaves(model.job, [model.format.rawValue, model.locks ? model.password : ""])
-        .alert("Not all as \(model.format.label)", isPresented: Binding(get: { model.note != nil }, set: { _ in })) {
-            Button("Go on") { model.reply(nil) }
-            Button("Stop", role: .cancel) {
-                model.job.stop()
-                model.reply(nil)
-            }
-        } message: { Text(model.note ?? "") }
         .navigationTitle("Pack")
         .picksFiles($source, kinds: Set(DocKind.allCases), many: true) { model.add($0) }
     }
@@ -127,9 +106,6 @@ struct ZipView: View {
             }
         }
         .background(Color.page)
-        .alert("Not all is open", isPresented: Binding(get: { model.note != nil }, set: { _ in })) {
-            Button("Show files") { model.reply(nil) }
-        } message: { Text(model.note ?? "") }
         .navigationTitle("Unpack")
     }
 

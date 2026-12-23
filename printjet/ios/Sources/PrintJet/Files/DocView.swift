@@ -17,7 +17,7 @@ struct DocView: View {
         }
         .background(Color.page)
         .toolbar(.hidden, for: .tabBar)
-        .fileQuestions($asking)
+        .fileQuestions($asking) { if library[id].map(library.tree.isBinned) != false { dismiss() } }
         .task { if let doc = library[id] { library.opened(doc) } }
     }
 
@@ -35,16 +35,18 @@ struct DocView: View {
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 DocPrintButton(doc: doc)
-                ShareLink(item: library.file(of: doc)).labelStyle(.iconOnly)
+                DocShareButton(docs: [doc]).labelStyle(.iconOnly)
                 Menu {
                     Button { library.star(doc) } label: { Label(doc.starred ? "Unstar" : "Star", systemImage: doc.starred ? "star.slash" : "star") }
                     Button { asking = .rename(doc) } label: { Label("Rename", systemImage: "pencil") }
                     Button { asking = .move([doc], copy: false) } label: { Label("Move", systemImage: "folder") }
                     Button { asking = .move([doc], copy: true) } label: { Label("Copy", systemImage: "doc.on.doc") }
+                    if Tool.receipt.isHere, ReceiptPages.has(library.store.side(of: doc)) { Button { nav.open(.receipt, [ToolFile(doc)]) } label: { Label("Receipt data", systemImage: Tool.receipt.symbol) } }
+                    DocsToolsMenu(docs: [doc])
                     Divider()
                     Text(facts(doc))
                     Divider()
-                    Button(role: .destructive) { library.delete([doc]); dismiss() } label: { Label("Delete", systemImage: "trash") }
+                    Button(role: .destructive) { asking = .delete([doc]) } label: { Label("Delete", systemImage: "trash") }
                 } label: {
                     Image(systemName: "ellipsis")
                 }
@@ -74,6 +76,11 @@ struct DocView: View {
                             .padding(.horizontal, 12).padding(.vertical, 6).background(.regularMaterial, in: Capsule()).padding(.top, 8)
                     }
                 }
+        case .archive where Tool.zip.isHere:
+            EmptyStateView(symbol: doc.kind.symbol, title: doc.fileName, message: "Take the files out to see them.") {
+                Button("Unpack") { nav.open(.zip, [ToolFile(doc)]) }.primaryActionStyle()
+            }
+            .frame(maxHeight: .infinity)
         case .archive, .other:
             EmptyStateView(symbol: doc.kind.symbol, title: doc.fileName, message: "PrintJet can't show this kind of file. Share it to open it in another app.")
                 .frame(maxHeight: .infinity)

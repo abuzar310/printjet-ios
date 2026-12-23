@@ -11,6 +11,8 @@ struct NewDoc {
     var side: URL?
     var folder: String?
     var take: Bool
+    /// If they were counted already.
+    var pages: Int?
 
     init(_ file: URL, name: String? = nil, side: URL? = nil, folder: String? = nil, take: Bool = false) {
         self.file = file
@@ -168,7 +170,7 @@ final class LibraryStore {
             let ext = f.file.pathExtension.lowercased()
             var doc = Doc(name: names.free(Self.clean(f.name), ext, false, at), ext: ext)
             doc.size = Self.size(f.file)
-            doc.pages = pagesIn(f.file)
+            doc.pages = f.pages ?? pagesIn(f.file)
             doc.folder = at
             doc.place = names.nextPlace(at)
             doc.scanned = Self.hasScan(f.side)
@@ -187,6 +189,12 @@ final class LibraryStore {
             if moved { undo.append { [fm] in try? fm.moveItem(at: fm.fileExists(atPath: kept.path) ? kept : written, to: f.file) } }
             made.append(doc)
             all.append(doc)
+        }
+        if made.count > 1 {
+            // Should iOS end PrintJet now, each file still has its folder and its PIN.
+            let before = docs
+            undo.append { try? self.save(before) }
+            try save(all)
         }
         for doc in made { try ready(doc) }
         return made
@@ -226,6 +234,9 @@ final class LibraryStore {
             return folder.id
         }
     }
+
+    /// What PrintJet keeps in this folder by itself, if it does.
+    func autoOf(_ id: String) -> AutoFolder? { autos.first { $0.value == id }.flatMap { AutoFolder(rawValue: $0.key) } }
 
     // MARK: - Changing
 
@@ -303,7 +314,8 @@ final class LibraryStore {
     /// Moves documents and folders to the end of [folder] (nil: the top). A folder can't go into itself.
     func move(_ ids: [String], to folder: String?) throws {
         try change { all, undo in
-            for id in ids {
+            let first = DocTree(all)
+            for id in first.outermost(ids.compactMap { first[$0] }).map(\.id) {
                 let tree = DocTree(all)
                 guard let i = all.firstIndex(where: { $0.id == id }) else { continue }
                 let old = all[i]
@@ -350,7 +362,7 @@ final class LibraryStore {
                 if old.isFolder { for child in before.children(old.id) { _ = try copy(child, new.id) } }
                 return new
             }
-            let tops = try ids.compactMap { before[$0] }.map { try copy($0, folder) }
+            let tops = try before.outermost(ids.compactMap { before[$0] }).map { try copy($0, folder) }
             for doc in made where !doc.isFolder { try ready(doc) }
             return tops
         }

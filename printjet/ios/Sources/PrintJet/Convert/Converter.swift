@@ -6,8 +6,8 @@ enum Converter {
      Turns [files] into [to]: one file named [name] in [dir], or one for each page (JPG: "name_1.jpg",
      "name_2.jpg" and so on). Several scans or pictures become one document. [ai]: Claude finds out the
      layout, for Word and Excel, and the pages are sent. [kept]: what Get text knows of each file's pages.
-     [progress] hears 0 to 1. The notes say, in
-     sentences, what the new files lack. Throws what [reason] makes a sentence of.
+     [progress] hears 0 to 1. The notes say, in sentences, what the new files lack. Throws what [reason]
+     makes a sentence of.
      */
     static func convert(_ files: [URL], to: ConvertFormat, named name: String, in dir: URL, ai: Bool = false, kept: [[TextPage?]?] = [], progress: @escaping (Double) -> Void = { _ in }) async throws -> (files: [URL], notes: [String]) {
         guard !files.isEmpty, files.allSatisfy({ to.canCome(from: $0.pathExtension) || files.count > 1 && to == .pdf && $0.pathExtension.lowercased() == "pdf" }) else { throw LibraryError("This kind of file can't become \(to.label).") }

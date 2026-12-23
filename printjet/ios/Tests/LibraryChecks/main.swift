@@ -288,5 +288,68 @@ do {
     saved.removePersistentDomain(forName: "printjet-library-checks")
 }
 
+// The bin's reminder: after 30 days, then every 90, three times at most.
+do {
+    let saved = UserDefaults(suiteName: "printjet-library-checks")!
+    saved.removePersistentDomain(forName: "printjet-library-checks")
+    let start = Date(timeIntervalSince1970: 1_700_000_000), day = 86400.0
+    var old = Doc(name: "Old"), new = Doc(name: "New")
+    old.binned = start
+    new.binned = start.addingTimeInterval(200 * day)
+    var asked: [Int] = []
+    for n in 0..<500 where BinReminder.isDue([new, old], now: start.addingTimeInterval(Double(n) * day), in: saved) {
+        asked.append(n)
+        BinReminder.asked(now: start.addingTimeInterval(Double(n) * day), in: saved)
+    }
+    same("days it asks", asked, [30, 120, 210])
+    check("not for an empty bin", !BinReminder.isDue([], in: saved))
+    saved.removePersistentDomain(forName: "printjet-library-checks")
+}
+
+// What a new folder can be called, and the folders PrintJet keeps by itself.
+do {
+    let l = library()
+    try l.addFolder("contracts")
+    let offered = FolderName.offered(l.tree, nil)
+    check("a name that is there isn't offered, in no group", offered.count == 3 && offered.allSatisfy { !$0.names.contains(.contracts) })
+    same("its picture", FolderName.symbol(for: "taxes"), "percent")
+    same("none for one's own name", FolderName.symbol(for: "Boat"), nil)
+    let receipts = try l.folderFor(.receipts)!
+    same("a folder of PrintJet", l.autoOf(receipts), .receipts)
+    same("one of the user", l.autoOf(l.docs[0].id), nil)
+    try l.bin([receipts])
+    same("once it is deleted, new ones go to the top", try l.folderFor(.receipts), nil)
+}
+
+// The parts of a name.
+do {
+    let usual = DocNames.usual, date = DocNames.dates
+    same("the same date again goes", NameBuilder.tap(usual, .date, date[0]).map(\.kind), [.text])
+    same("another takes its place", NameBuilder.tap(usual, .date, date[2]).map(\.value), [date[2], NamePart.numbered])
+    let three = NameBuilder.tap(usual, .time, DocNames.times[0])
+    same("a time joins them", three.map(\.kind), [.date, .text, .time])
+    same("three parts and no more", NameBuilder.tap([.init(kind: .text, value: "a"), .init(kind: .text, value: "b"), .init(kind: .date, value: date[0])], .time, "H.mm").count, 3)
+    same("what a name can't have", NameBuilder.typed("a/b:c?\n1234567890123456789"), "abc12345678901234567")
+}
+
+// What comes in.
+same("a PDF without an ending", FileFlaw.ending(Data("%PDF-1.7".utf8)), "pdf")
+same("a JPEG", FileFlaw.ending(Data([0xFF, 0xD8, 0xFF, 0xE0])), "jpg")
+same("a photo of an iPhone", FileFlaw.ending(Data([0, 0, 0, 24]) + Data("ftypheic".utf8)), "heic")
+same("anything else", FileFlaw.ending(Data("Hello".utf8)), nil)
+same("nothing", FileFlaw.ending(Data()), nil)
+same("six broken files", FileFlaw.sentence((1...6).map { (name: "\($0)", flaw: .empty) }).split(separator: "\n").count, 6)
+
+// A folder and what is in it, chosen together: it stays in its folder.
+do {
+    let l = library(), bills = try l.addFolder("Bills"), x = try l.addFolder("X")
+    let inside = try l.add([NewDoc(made("a.txt"))], to: bills.id)[0]
+    same("the outermost", l.tree.outermost([inside, bills, x]).map(\.name), ["Bills", "X"])
+    try l.move([bills.id, inside.id], to: x.id)
+    same("moved with its folder", l.tree[inside.id]?.folder, bills.id)
+    same("and the folder itself", l.tree[bills.id]?.folder, x.id)
+    same("copied once", try l.copy([bills.id, inside.id], to: nil).map(\.name), ["Bills"])
+}
+
 print("My files: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

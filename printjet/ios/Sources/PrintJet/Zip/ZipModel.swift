@@ -6,30 +6,22 @@ import SwiftUI
 final class ZipModel: ObservableObject {
     enum Work { case pack, unpack }
 
-    /// Something that needs its password: an archive, or a PDF that was in one.
-    struct Locked {
-        var name: String
-        var isPdf: Bool
-        var wrong: Bool
-    }
-
     /// Nil until something is chosen.
     @Published private(set) var task: Work?
     /// What is left to do. Folders are only from My files.
     @Published private(set) var items: [ToolFile] = []
     /// What the PDFs go into the ZIP as.
     @Published var format = ConvertFormat.pdf
-    @Published var locks = false
+    @Published var locks = false {
+        didSet { if !locks { (password, again) = ("", "") } }
+    }
     @Published var password = ""
     @Published var again = ""
-    @Published private(set) var locked: Locked?
-    /// To be read before it goes on.
-    @Published private(set) var note: String?
     /// The new folders.
     @Published private(set) var made: [Doc] = []
 
     let job = ToolJob()
-    private var answer: CheckedContinuation<String?, Never>?
+    let questions = ToolQuestions()
     /// The ZIP's name, once one was made of these files.
     private var name: String?
 
@@ -45,7 +37,10 @@ final class ZipModel: ObservableObject {
     func count(_ item: ToolFile) -> Int { inside(item)?.count ?? 1 }
 
     func size(_ item: ToolFile) -> Int64 {
-        inside(item)?.reduce(0) { $0 + $1.size } ?? item.current?.size ?? ((try? FileManager.default.attributesOfItem(atPath: item.url.path)[.size] as? NSNumber)?.int64Value ?? 0)
+        if let docs = inside(item) { return docs.reduce(0) { $0 + $1.size } }
+        if let doc = item.current { return doc.size }
+        let facts = try? FileManager.default.attributesOfItem(atPath: item.url.path)
+        return (facts?[.size] as? NSNumber)?.int64Value ?? 0
     }
 
     var files: Int { items.reduce(0) { $0 + count($1) } }
@@ -80,6 +75,7 @@ final class ZipModel: ObservableObject {
         let time = BackgroundTime("ZIP")
         defer { time.end() }
         let work = ToolFolder.new(), password = locks ? password : nil
+        defer { Task.detached { try? FileManager.default.removeItem(at: work) } }
         var kept: [String] = [], out: [ZipPacked] = []
         for (path, file) in try listed() {
             guard let file, format != .pdf, file.pathExtension.lowercased() == "pdf" else {
@@ -101,17 +97,15 @@ final class ZipModel: ObservableObject {
             }
         }
         if !kept.isEmpty {
-            await tell("\(Self.named(kept)) couldn't be turned into \(format.label), as \(kept.count == 1 ? "it has a password or no text" : "they have a password or no text"). \(kept.count == 1 ? "It goes" : "They go") into the ZIP as PDF.")
+            let go = await questions.tell("Not all as \(format.label)", "\(Self.named(kept)) couldn't be turned into \(format.label), as \(kept.count == 1 ? "it has a password or no text" : "they have a password or no text"). \(kept.count == 1 ? "It goes" : "They go") into the ZIP as PDF.", stop: "Stop")
             try Task.checkCancellation()
+            if !go { throw CancellationError() }
         }
         let library = Library.shared, folder = docs.first?.folder
         let called = name ?? DocNames.archive { library.tree.isTaken($0, ext: "zip", isFolder: false, folder: folder) }
         name = called
         let zip = ToolFolder.new().appendingPathComponent(called + ".zip"), step = ZipSteps(job)
-        try await aside {
-            try Zipper.pack(out, to: zip, password: password, step: step.far)
-            try? FileManager.default.removeItem(at: work)
-        }
+        try await aside { try Zipper.pack(out, to: zip, password: password, step: step.far) }
         return [zip]
     }
 
@@ -155,7 +149,7 @@ final class ZipModel: ObservableObject {
             }
             if !still.isEmpty { problems.append("\(Self.named(still)) \(still.count == 1 ? "is still locked: its owner doesn't" : "are still locked: their owners don't") allow changing \(still.count == 1 ? "it" : "them").") }
             if items.isEmpty, before == 0, made.count == 1 {
-                if !still.isEmpty { await tell(problems[0]) }
+                if !still.isEmpty { await questions.tell("Not all is open", problems[0], go: "Show files") }
                 return then(made[0])
             }
             if !problems.isEmpty { throw LibraryError(problems.joined(separator: "\n")) }
@@ -174,7 +168,7 @@ final class ZipModel: ObservableObject {
             let url = item.current.map(library.file(of:)) ?? item.url, into = work.appendingPathComponent("\(round)", isDirectory: true), word = password
             do { files = try await aside { try Unpacker.unpack(url, name: full, into: into, password: word, step: step.far) } } catch let needs as UnpackLocked {
                 try? FileManager.default.removeItem(at: into)
-                password = await ask(Locked(name: full, isPdf: false, wrong: needs.wrong))
+                password = await questions.password(of: full, wrong: needs.wrong)
                 try Task.checkCancellation()
                 if password == nil { return nil }
             }
@@ -185,12 +179,22 @@ final class ZipModel: ObservableObject {
             files[i].file = try await unlocked(file, files[i].name, &known, &still)
         }
         try Task.checkCancellation()
+        // Each PDF is opened for this: not while the screen waits.
+        let new = try await aside { [files] in
+            try files.compactMap { f -> LibraryStore.Within? in
+                try Task.checkCancellation()
+                guard let file = f.file else { return nil }
+                var doc = NewDoc(file, name: f.name, take: true)
+                doc.pages = Library.pages(in: file)
+                return LibraryStore.Within(around: Self.short(f.folders), file: doc)
+            }
+        }
         // Moved, not copied: from here on it is quick, and nothing stops it halfway.
         let doc = item.current
         return try library.change {
             try $0.addTree(Self.folderName(full), to: doc?.folder, lock: doc?.lock,
                            folders: files.filter { $0.file == nil }.map { Self.short($0.folders + [$0.name]) },
-                           files: files.compactMap { f in f.file.map { LibraryStore.Within(around: Self.short(f.folders), file: NewDoc($0, name: f.name, take: true)) } })
+                           files: new)
         }
     }
 
@@ -215,7 +219,7 @@ final class ZipModel: ObservableObject {
         do {
             for word in [""] + known { if let open = try await opened(word) { return open } }
             var wrong = false
-            while let typed = await ask(Locked(name: name + ".pdf", isPdf: true, wrong: wrong)) {
+            while let typed = await questions.password(of: name + ".pdf", wrong: wrong, leave: "Keep locked") {
                 if let open = try await opened(typed) {
                     known.append(typed)
                     return open
@@ -231,7 +235,7 @@ final class ZipModel: ObservableObject {
     }
 
     /// Folders within folders; anything deeper goes into the last one.
-    private static func short(_ path: [String]) -> [String] { Array(path.prefix(30)) }
+    nonisolated private static func short(_ path: [String]) -> [String] { Array(path.prefix(30)) }
 
     private static func folderName(_ archive: String) -> String {
         for ending in [".tar.gz", ".tgz", ".zip", ".tar", ".gz"] where archive.lowercased().hasSuffix(ending) { return String(archive.dropLast(ending.count)) }
@@ -239,34 +243,6 @@ final class ZipModel: ObservableObject {
     }
 
     private static func named(_ names: [String]) -> String { names.prefix(5).map { "“\($0)”" }.joined(separator: ", ") + (names.count > 5 ? " and \(names.count - 5) more" : "") }
-
-    // MARK: - Questions
-
-    /// The password typed; nil leaves it.
-    private func ask(_ what: Locked) async -> String? {
-        // The last alert has to be gone before it comes again.
-        if locked != nil || what.wrong { try? await Task.sleep(for: .milliseconds(400)) }
-        return await wait { self.locked = what }
-    }
-
-    private func tell(_ text: String) async { _ = await wait { self.note = text } }
-
-    private func wait(_ show: @escaping () -> Void) async -> String? {
-        await withTaskCancellationHandler {
-            await withCheckedContinuation { waiting in
-                if Task.isCancelled { return waiting.resume(returning: nil) }
-                answer = waiting
-                show()
-            }
-        } onCancel: { Task { @MainActor in self.reply(nil) } }
-    }
-
-    func reply(_ text: String?) {
-        locked = nil
-        note = nil
-        answer?.resume(returning: text)
-        answer = nil
-    }
 }
 
 /// How far the work beside the main thread is, told when it shows, and whether it was stopped.

@@ -179,6 +179,20 @@ enum CountPhotos {
         return MadePhoto(name: "rods \(Int(degrees))", picture: c.p, things: things)
     }
 
+    /// The app's own sample photo (CountModel.demo): 23 coins in rows.
+    static func sample() -> MadePhoto {
+        var c = Canvas(1500, 1800, 0x6B4D38), things: [CountMark] = []
+        for i in 0..<23 {
+            let x = 210 + Double(i % 4) * 350 + Double(i * 37 % 60), y = 180 + Double(i / 4) * 285 + Double(i * 53 % 50), r = [92.0, 104, 116][i % 3]
+            for (r, white) in [(r, 0.78), (r - 12, 0.62), (r - 18, 0.8)] {
+                let v = UInt32(white * 255), g = UInt32(white * (i % 2 == 0 ? 1 : 0.86) * 255), b = UInt32(white * (i % 2 == 0 ? 1 : 0.55) * 255)
+                c.circle(x, y, r, v << 16 | g << 8 | b)
+            }
+            things.append(.ring(x, y, r))
+        }
+        return MadePhoto(name: "sample", picture: c.p, things: things)
+    }
+
     /// One coin on a table with a strong grain: nothing else is like it.
     static func alone(_ seed: UInt64 = 10) -> MadePhoto {
         var d = Dice(seed: seed), c = Canvas(1600, 1200, 0x9B7653)
